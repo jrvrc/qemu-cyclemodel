@@ -7,7 +7,7 @@ QEMU executes firmware quickly but does not model how long instructions take: it
 - an **agent** (`agents.md`, `datasheet2timing`) that reads the timing information from a manual and writes such a description;
 - **validation**: the same firmware runs on QEMU with the plugin and on the cores' RTL (Verilator) for PicoRV32 and Ibex; for Cortex-M3, where no RTL or hardware is available, the plugin is checked against the manual's own worked examples and against an independently written reference description.
 
-The longer-term goal is to connect such a microcontroller model to loosely-timed SystemC peripheral models through Vector SIL Kit (see `docs/research_options.md`). That integration is **not implemented** here.
+The longer-term goal is to connect such a microcontroller model to loosely-timed SystemC peripheral models through Vector SIL Kit (see `docs/research_options.md`). A first, **observe-only** step is implemented in `silkit/`: the plugin publishes bus transactions over SIL Kit and a SystemC participant drives any TLM-2.0 target, logging the plugin's per-access cycle charge and the model's annotated delay for comparison. QEMU does not yet wait for the model's delay (closed-loop coupling is not implemented).
 
 ## Contents
 
@@ -15,12 +15,13 @@ The longer-term goal is to connect such a microcontroller model to loosely-timed
 2. [Using the plugin](#using-the-plugin)
 3. [The timing description format](#the-timing-description-format)
 4. [Adding a core](#adding-a-core)
-5. [The datasheet2timing agent](#the-datasheet2timing-agent)
-6. [Results](#results)
-7. [Findings](#findings)
-8. [Limitations](#limitations)
-9. [Repository layout](#repository-layout)
-10. [Versions and licences](#versions-and-licences)
+5. [SIL Kit and SystemC (observe-only)](#sil-kit-and-systemc-observe-only)
+6. [The datasheet2timing agent](#the-datasheet2timing-agent)
+7. [Results](#results)
+8. [Findings](#findings)
+9. [Limitations](#limitations)
+10. [Repository layout](#repository-layout)
+11. [Versions and licences](#versions-and-licences)
 
 ## Quick start
 
@@ -134,6 +135,23 @@ source = "..."
 3. **Look at what it covers:** `MODEL=... bash scripts/trace_m3.sh` (or `scripts/trace.sh`) shows the rule and cost of every translated instruction; `report=on` lists executed instructions per rule and the mnemonics that fell through to the default.
 4. **Validate.** If the core has RTL, run the same firmware on both and compare marker intervals (`scripts/validate.sh`, see `rtl/` and `ibex_sim/` for the two harnesses and `fw/` for the firmware conventions: marker store, exit store). If it has no RTL or hardware, execute the manual's worked examples (`verification/m3_trm_check.py` shows how: short sequences between markers, expected values quoted from the manual) and report the `bound=min`/`max` interval instead of a single number.
 
+## SIL Kit and SystemC (observe-only)
+
+`silkit/` connects stock QEMU to a SystemC TLM-2.0 model through Vector SIL Kit. The QEMU plugin publishes one record per bus access (address, size, value, the plugin's cycle count and the cycles it charged for the access); a SystemC participant forwards the transaction to any TLM target and logs both timings. The end-of-run marker is returned to the plugin, which waits for it before shutting down, and `scripts/compare_silkit_timing.py` reports the difference.
+
+This is **observe-only**: QEMU does not wait for the SystemC delay, so the model cannot change guest timing yet. The interface is a plain TLM initiator socket, so any `b_transport` model can replace the demo memory.
+
+SIL Kit and SystemC are not distributed; install them yourself (SIL Kit from <https://github.com/vectorgrp/sil-kit>, SystemC from Accellera). Then:
+
+```bash
+export SILKIT_ROOT=/opt/SilKit        # contains include/ and lib/libsilkit.so
+SILKIT_ROOT=$SILKIT_ROOT bash scripts/build_plugin.sh
+cmake -S silkit -B silkit/build && cmake --build silkit/build
+bash silkit/run_demo.sh
+```
+
+The demo maps a synthetic 64-byte window at `0x80100000`, charges one wait-state cycle per access (`wait=`) and gives the model 10 ns latency, so the two timings should agree. Plugin options are `silkit=<name>`, `silkit-uri=`, `silkit-topic=`, `silkit-log=` and `io=<base>:<size>` (repeatable); without `io=`, real MMIO accesses are forwarded. The run writes `silkit/run/systemc.jsonl` and `silkit/run/qemu.jsonl`; `scripts/compare_silkit_timing.py` joins them and reports the timing difference. `fw/silkit_demo.c` is the test firmware. See `silkit/README.md` for the wire format and the closed-loop direction.
+
 ## The datasheet2timing agent
 
 `agents.md` specifies the agent: role, the information it may use, the description format, tools, procedure, done criteria and how its output is verified. Any LLM agent with file and shell access can run it; give it `agents.md` and the task parameters. The prompt used in the experiment below was, in short: *"You are the `datasheet2timing` agent; your specification is the section `datasheet2timing` of `agents.md`; datasheet text = `datasheets/DDI0337H_section_3_3.txt`; core name `cortex-m3`; write `models/extracted/cortex_m3.toml` and `models/extracted/cortex_m3_report.md`; obey the information barrier; reply with a summary of what you verified."*
@@ -241,7 +259,7 @@ At a simulated 100 kHz core clock the guest's `mtime` (QEMU `virt`) advanced 574
 - **Single hart.** The plugin keeps global state for one core.
 - **One agent run** on one document; the barrier is by instruction; the checks compare the agent with the author's reading of the same manual.
 - **Plugin speed** was not measured. Every instruction gets inline counter updates; instructions with run-time costs (taken branches, register-dependent costs, loads/stores) use callbacks.
-- **The SIL Kit integration is not built.** Design notes (one SIL Kit message per bus transaction, delay carried in the payload, asynchronous step handler) are in `docs/research_options.md`.
+- **The SIL Kit/SystemC link is observe-only.** The plugin publishes transactions but does not wait for the model's delay, so guest timing is not coupled to SystemC yet; blocking per access, interrupts and closed-loop delay feedback are not implemented. Design notes are in `docs/research_options.md`.
 - `scripts/setup.sh` is the consolidation of the steps used in this project (see *Versions*).
 
 ## Repository layout
@@ -250,10 +268,11 @@ At a simulated 100 kHz core clock the guest's `mtime` (QEMU `virt`) advanced 574
 README.md             this file
 LICENSE.md, LICENSES/, NOTICE   licensing (per file: GPL-2.0-or-later for the plugin, Apache-2.0 otherwise)
 agents.md             the datasheet2timing agent
-plugin/               cyclemodel.c: the QEMU plugin (GPL-2.0-or-later)
+plugin/               cyclemodel.c: the QEMU plugin; silkit_bridge.*: the SIL Kit part (GPL-2.0-or-later)
+silkit/               SystemC participant (TLM initiator), demo model, CMake, run_demo.sh
 models/               timing descriptions: picorv32.toml, picorv32_mn.toml, ibex_small.toml
 models/extracted/     description and report written by the agent for the Cortex-M3
-fw/                   RISC-V test firmware (bench.c workloads, startup, linker script)
+fw/                   RISC-V test firmware (bench.c workloads, silkit_demo.c, startup, linker script)
 fw_m3/                Cortex-M3 test firmware (startup, TRM worked examples, benchmark build)
 rtl/                  Verilator harness for PicoRV32
 ibex_sim/             Verilator harness for Ibex (wrapper, memory model, source generation)
@@ -264,16 +283,16 @@ docs/validation.md    detailed validation log
 docs/research_options.md   alternatives to QEMU timing and the SIL Kit design notes
 ```
 
-Main scripts: `setup.sh` (fetch/build), `run_checks.sh` (all checks), `tmc.py` (validate/compile a description), `validate.sh` / `sweep.sh` (plugin versus RTL, `CORE=picorv32|ibex`), `equiv.sh` (encoding versus mnemonic description), `exit_check.sh` (time control), `m3.sh` / `m3_bench.py` (Cortex-M3 runs and bounds), `trace.sh` / `trace_m3.sh` / `coverage.sh` (classification and coverage), `check_sources.py` / `redact_sources.py` / `agent_check.sh` (agent tools and source references), `extract_pages.py` (datasheet pages to text).
+Main scripts: `setup.sh` (fetch/build), `run_checks.sh` (all checks), `tmc.py` (validate/compile a description), `validate.sh` / `sweep.sh` (plugin versus RTL, `CORE=picorv32|ibex`), `equiv.sh` (encoding versus mnemonic description), `exit_check.sh` (time control), `m3.sh` / `m3_bench.py` (Cortex-M3 runs and bounds), `trace.sh` / `trace_m3.sh` / `coverage.sh` (classification and coverage), `check_sources.py` / `redact_sources.py` / `agent_check.sh` (agent tools and source references), `extract_pages.py` (datasheet pages to text), `compare_silkit_timing.py` (plugin versus SystemC timing).
 
 ## Versions and licences
 
-Pinned by `scripts/setup.sh`: QEMU 11.1.4, Capstone 5.0.3, PicoRV32 at `ef203c2`, Ibex at `741f02a`, FuseSoC 2.4.3. Used from the system: Verilator 5.020, `riscv64-unknown-elf-gcc` 13.2.0, `arm-none-eabi-gcc` 13.2.1, Python 3.12.
+Pinned by `scripts/setup.sh`: QEMU 11.1.4, Capstone 5.0.3, PicoRV32 at `ef203c2`, Ibex at `741f02a`, FuseSoC 2.4.3. Used from the system: Verilator 5.020, `riscv64-unknown-elf-gcc` 13.2.0, `arm-none-eabi-gcc` 13.2.1, Python 3.12. SIL Kit and SystemC are supplied by the user for the observe-only demo (see `silkit/README.md`).
 
 This repository is licensed per file (see [`LICENSE.md`](LICENSE.md), [`LICENSES/`](LICENSES/) and [`NOTICE`](NOTICE)):
 
-- `plugin/cyclemodel.c`: **GPL-2.0-or-later** (it is built against QEMU's GPL plugin API and follows QEMU's `ips.c` plugin);
+- `plugin/cyclemodel.c`, `plugin/silkit_bridge.{h,cpp}`: **GPL-2.0-or-later** (built against QEMU's GPL plugin API and follows QEMU's `ips.c` plugin);
 - `ibex_sim/ibex_wrap.sv`: **Apache-2.0**, copyright lowRISC contributors (adapted from the Ibex project);
 - everything else: **Apache-2.0**.
 
-QEMU, Capstone, PicoRV32, Ibex and FuseSoC are fetched by `setup.sh`, not distributed, and keep their own licenses. The Arm Cortex-M3 Technical Reference Manual (DDI0337H) is Arm's copyright and is not included; the agent works on text extracted from your own copy, and the shipped descriptions cite it only by page and hashed reference.
+QEMU, Capstone, PicoRV32, Ibex, FuseSoC, SIL Kit and SystemC are fetched or installed separately, not distributed, and keep their own licenses. The Arm Cortex-M3 Technical Reference Manual (DDI0337H) is Arm's copyright and is not included; the agent works on text extracted from your own copy, and the shipped descriptions cite it only by page and hashed reference.

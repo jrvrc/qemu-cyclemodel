@@ -20,6 +20,16 @@
  *   trace=on                 print the classification of every translated
  *                            instruction to stderr (debugging)
  *
+ * SIL Kit (only when built with SIL Kit, see scripts/build_plugin.sh):
+ *   silkit=<name>            join a SIL Kit registry as participant <name>
+ *   silkit-uri=<uri>         registry URI (default silkit://localhost:8501)
+ *   silkit-topic=<prefix>    topic prefix (default cyclemodel; <prefix>/tx and
+ *                            <prefix>/rx are used)
+ *   silkit-log=<file>        also write every published transaction as JSONL
+ *   io=<base>:<size>         address range forwarded as bus transactions
+ *                            (repeatable; without it, real MMIO accesses are
+ *                            forwarded)
+ *
  * Timing file format (one directive per line, '#' starts a comment):
  *   hz <n>
  *   default <cycles>
@@ -65,6 +75,8 @@
 #include <string.h>
 #include <glib.h>
 #include <qemu-plugin.h>
+
+#include "silkit_bridge.h"
 
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
@@ -360,6 +372,16 @@ static qemu_plugin_u64 default_hits;
 static bool time_frozen;     /* set by marker value 0xFFFFFFFF (end of run) */
 static const void *time_handle;
 
+static char *silkit_name;
+static char *silkit_uri;
+static char *silkit_prefix;
+static char *silkit_log;
+#ifdef HAVE_SILKIT
+static SilKitBridge *silkit_bridge;
+static GArray *io_regions;
+static uint64_t io_seq;
+#endif
+
 static struct qemu_plugin_scoreboard *vcpus;
 static qemu_plugin_u64 cycles_u64, insns_u64;
 
@@ -443,13 +465,59 @@ static void dyn_cb(unsigned int vcpu_index, void *udata)
     add_cycles((uint64_t)eval(d->rule->cycles, (int64_t)read_reg(d->reg)));
 }
 
+#ifdef HAVE_SILKIT
+static uint64_t cycle_to_ns(uint64_t c)
+{
+    return (uint64_t)((double)c * 1e9 / (double)hz);
+}
+
+static bool io_range_match(uint64_t addr)
+{
+    for (guint i = 0; i < io_regions->len; i++) {
+        const WaitRegion *r = &g_array_index(io_regions, WaitRegion, i);
+        if (addr >= r->base && addr - r->base < r->size) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* With explicit io= ranges forward those addresses; otherwise real MMIO. */
+static bool forward_access(uint64_t addr, qemu_plugin_meminfo_t info)
+{
+    if (io_regions->len) {
+        return io_range_match(addr);
+    }
+    struct qemu_plugin_hwaddr *h = qemu_plugin_get_hwaddr(info, addr);
+    return h && qemu_plugin_hwaddr_is_io(h);
+}
+
+static uint64_t mem_value(qemu_plugin_meminfo_t info)
+{
+    qemu_plugin_mem_value v = qemu_plugin_mem_get_value(info);
+
+    switch (v.type) {
+    case QEMU_PLUGIN_MEM_VALUE_U8: return v.data.u8;
+    case QEMU_PLUGIN_MEM_VALUE_U16: return v.data.u16;
+    case QEMU_PLUGIN_MEM_VALUE_U32: return v.data.u32;
+    case QEMU_PLUGIN_MEM_VALUE_U64: return v.data.u64;
+    case QEMU_PLUGIN_MEM_VALUE_U128: return v.data.u128.low;
+    default: return 0;
+    }
+}
+#endif
+
 static void mem_cb(unsigned int vcpu_index, qemu_plugin_meminfo_t info,
                    uint64_t vaddr, void *udata)
 {
-    const WaitRegion *r = find_region(vaddr);
+    /* udata != 0: the instruction's rule models load/store wait states. */
+    const bool is_mem_rule = (uintptr_t)udata != 0;
+    const WaitRegion *r = is_mem_rule ? find_region(vaddr) : NULL;
+    uint64_t cost = 0;
 
     if (r && r->data_ws) {
-        add_cycles(r->data_ws);
+        cost = r->data_ws;
+        add_cycles(cost);
     }
     if (vaddr == marker_addr && qemu_plugin_mem_is_store(info)) {
         qemu_plugin_mem_value v = qemu_plugin_mem_get_value(info);
@@ -461,6 +529,24 @@ static void mem_cb(unsigned int vcpu_index, qemu_plugin_meminfo_t info,
             time_frozen = true;
         }
     }
+#ifdef HAVE_SILKIT
+    if (silkit_bridge && forward_access(vaddr, info)) {
+        SilKitTx tx;
+
+        memset(&tx, 0, sizeof(tx));
+        tx.version = SILKIT_WIRE_VERSION;
+        tx.flags = qemu_plugin_mem_is_store(info) ? SILKIT_TX_WRITE : 0;
+        tx.seq = ++io_seq;
+        tx.cycle = cur_cycles();
+        tx.ns = cycle_to_ns(tx.cycle);
+        tx.addr = vaddr;
+        tx.size = 1u << qemu_plugin_mem_size_shift(info);
+        tx.data = qemu_plugin_mem_is_store(info) ? mem_value(info) : 0;
+        tx.cost_cycles = cost;
+        tx.hz = hz;
+        silkit_bridge_publish(silkit_bridge, &tx);
+    }
+#endif
 }
 
 static void vcpu_init(unsigned int cpu_index, void *udata)
@@ -719,6 +805,24 @@ static void vcpu_tb_trans(struct qemu_plugin_tb *tb, void *udata)
         qemu_plugin_register_vcpu_insn_exec_inline_per_vcpu(
             insn, QEMU_PLUGIN_INLINE_ADD_U64, insns_u64, 1);
 
+        /*
+         * A memory callback is needed for rules that model wait states and,
+         * when SIL Kit is active, for every instruction (only instructions
+         * that really access memory invoke it). udata != 0 marks a mem rule.
+         */
+#ifdef HAVE_SILKIT
+        if (silkit_bridge) {
+            qemu_plugin_register_vcpu_mem_cb(
+                insn, mem_cb, QEMU_PLUGIN_CB_NO_REGS, QEMU_PLUGIN_MEM_RW,
+                (void *)(uintptr_t)(rule && rule->mem ? 1 : 0));
+        } else
+#endif
+        if (rule && rule->mem) {
+            qemu_plugin_register_vcpu_mem_cb(
+                insn, mem_cb, QEMU_PLUGIN_CB_NO_REGS, QEMU_PLUGIN_MEM_RW,
+                (void *)(uintptr_t)1);
+        }
+
         if (!rule) {
             if (report) {
                 qemu_plugin_register_vcpu_insn_exec_inline_per_vcpu(
@@ -745,10 +849,6 @@ static void vcpu_tb_trans(struct qemu_plugin_tb *tb, void *udata)
             b->taken_extra = (uint64_t)eval(rule->taken_expr, 0);
             qemu_plugin_register_vcpu_insn_exec_cb(
                 insn, branch_cb, QEMU_PLUGIN_CB_NO_REGS, b);
-        }
-        if (rule->mem) {
-            qemu_plugin_register_vcpu_mem_cb(
-                insn, mem_cb, QEMU_PLUGIN_CB_NO_REGS, QEMU_PLUGIN_MEM_RW, NULL);
         }
     }
     g_free(prev_dest);
@@ -781,6 +881,29 @@ static void plugin_exit(void *udata)
             qemu_plugin_outs(u);
         }
     }
+#ifdef HAVE_SILKIT
+    if (silkit_bridge) {
+        SilKitTx tx;
+
+        memset(&tx, 0, sizeof(tx));
+        tx.version = SILKIT_WIRE_VERSION;
+        tx.flags = SILKIT_TX_END;
+        tx.seq = ++io_seq;
+        tx.cycle = cur_cycles();
+        tx.ns = cycle_to_ns(tx.cycle);
+        tx.hz = hz;
+        silkit_bridge_publish(silkit_bridge, &tx);
+        /*
+         * The response to END is sent after the model processed every earlier
+         * transaction, so waiting for it drains the pipeline before shutdown.
+         */
+        if (silkit_bridge_wait(silkit_bridge, tx.seq, 3000) != 0) {
+            fprintf(stderr, "cyclemodel: SIL Kit end-of-run response timed out\n");
+        }
+        silkit_bridge_destroy(silkit_bridge);
+        silkit_bridge = NULL;
+    }
+#endif
 }
 
 static uint64_t parse_scaled(const char *s)
@@ -999,6 +1122,9 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id,
     pairs = g_ptr_array_new();
     params = g_array_new(FALSE, TRUE, sizeof(Param));
     regions = g_array_new(FALSE, TRUE, sizeof(WaitRegion));
+#ifdef HAVE_SILKIT
+    io_regions = g_array_new(FALSE, TRUE, sizeof(WaitRegion));
+#endif
     regbuf = g_byte_array_new();
     regs_by_index = g_ptr_array_new();
     regs_by_name = g_hash_table_new(g_str_hash, g_str_equal);
@@ -1032,6 +1158,31 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id,
             trace = !g_strcmp0(kv[1], "on");
         } else if (!g_strcmp0(kv[0], "report") && kv[1]) {
             report = !g_strcmp0(kv[1], "on");
+        } else if (!g_strcmp0(kv[0], "silkit") && kv[1]) {
+            silkit_name = g_strdup(kv[1]);
+        } else if (!g_strcmp0(kv[0], "silkit-uri") && kv[1]) {
+            silkit_uri = g_strdup(kv[1]);
+        } else if (!g_strcmp0(kv[0], "silkit-topic") && kv[1]) {
+            silkit_prefix = g_strdup(kv[1]);
+        } else if (!g_strcmp0(kv[0], "silkit-log") && kv[1]) {
+            silkit_log = g_strdup(kv[1]);
+        } else if (!g_strcmp0(kv[0], "io") && kv[1]) {
+#ifdef HAVE_SILKIT
+            g_auto(GStrv) f = g_strsplit(kv[1], ":", 2);
+            WaitRegion r;
+            if (g_strv_length(f) != 2) {
+                fprintf(stderr, "io=<base>:<size> expected\n");
+                return -1;
+            }
+            r.base = g_ascii_strtoull(f[0], NULL, 0);
+            r.size = g_ascii_strtoull(f[1], NULL, 0);
+            r.fetch_ws = 0;
+            r.data_ws = 0;
+            g_array_append_val(io_regions, r);
+#else
+            fprintf(stderr, "cyclemodel: built without SIL Kit support\n");
+            return -1;
+#endif
         } else if (!g_strcmp0(kv[0], "wait") && kv[1]) {
             g_auto(GStrv) f = g_strsplit(kv[1], ":", 4);
             WaitRegion r;
@@ -1057,6 +1208,28 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id,
     if (!load_model(model)) {
         return -1;
     }
+#ifdef HAVE_SILKIT
+    if (silkit_name) {
+        if (!silkit_uri) {
+            silkit_uri = g_strdup("silkit://localhost:8501");
+        }
+        if (!silkit_prefix) {
+            silkit_prefix = g_strdup("cyclemodel");
+        }
+        silkit_bridge = silkit_bridge_create(silkit_name, silkit_uri,
+                                             silkit_prefix, silkit_log);
+        if (!silkit_bridge) {
+            fprintf(stderr, "cyclemodel: cannot create SIL Kit participant '%s'\n",
+                    silkit_name);
+            return -1;
+        }
+    }
+#else
+    if (silkit_name || silkit_uri || silkit_prefix || silkit_log) {
+        fprintf(stderr, "cyclemodel: built without SIL Kit support\n");
+        return -1;
+    }
+#endif
     /* Command-line regions are searched first, so they override the model's. */
     g_array_prepend_vals(regions, cli_regions->data, cli_regions->len);
 

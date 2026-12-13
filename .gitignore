@@ -17,6 +17,9 @@ ibex_sim/tb_ibex_*
 rtl/obj_dir/
 rtl/tb_picorv32
 plugin/*.so
+silkit/build/
+silkit/run/
+*.jsonl
 fw/*.elf
 fw/*.bin
 fw/*.dis

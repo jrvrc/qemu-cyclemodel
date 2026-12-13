@@ -27,5 +27,15 @@ PicoRV32 (https://github.com/YosysHQ/picorv32), ISC License
 Capstone (https://www.capstone-engine.org), BSD-style license
   Copyright (c) 2013, COSEINC. Fetched and built at setup time; not part of this distribution.
 
+SIL Kit (https://github.com/vectorgrp/sil-kit), MIT License
+  Copyright Vector Informatik GmbH and contributors.
+  Used by the optional SIL Kit bridge (plugin/silkit_bridge.cpp and silkit/).
+  Not distributed; headers and library are expected to be installed by the user.
+
+SystemC (https://github.com/accellera-official/systemc), Apache-2.0
+  Copyright Accellera Systems Initiative.
+  Used by the SystemC participant under silkit/. Not distributed; expected to be
+  installed by the user.
+
 Arm Cortex-M3 Technical Reference Manual (ARM DDI 0337H), Copyright Arm Limited
   Not distributed. models/extracted/cortex_m3.toml cites it by page and by hashed references.

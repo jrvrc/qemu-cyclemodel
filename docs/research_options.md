@@ -163,6 +163,8 @@ These are design suggestions that follow from the verified building blocks above
 
 ## 5. Connecting the MCU to the LT peripherals through SIL Kit **[PROPOSAL]**
 
+> **Implemented (observe-only):** `silkit/` contains a first version of this design. The plugin publishes one message per bus transaction and a SystemC participant calls `b_transport` on any TLM target; both timings are compared offline. Steps 3-7 below (delay feedback into guest time, async step handling, determinism checks) are not implemented yet.
+
 ```
  +-----------------+      SIL Kit participant       +----------------------------+
  | MCU participant |  --- bus-transaction request -> | Peripheral participant     |
