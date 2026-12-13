@@ -1,0 +1,31 @@
+NOTICE
+
+This repository contains material derived from, or written with reference to, the following
+projects. Their licenses apply to that material.
+
+Ibex (https://github.com/lowRISC/ibex), Apache License 2.0
+  Copyright lowRISC contributors.
+  This product includes hardware and/or software developed as part of the Ibex(R) and
+  OpenTitan(R) projects. Ibex was originally developed by the PULP team at ETH Zurich and
+  University of Bologna under the name zero-riscy.
+  - ibex_sim/ibex_wrap.sv is adapted from examples/simple_system/rtl/ibex_simple_system.sv
+    and carries the lowRISC copyright and the Apache-2.0 notice.
+  - models/ibex_small.toml was written from the Ibex Reference Guide ("Pipeline Details") and
+    ibex_configs.yaml.
+  Ibex itself is fetched at build time and is not part of this distribution.
+
+QEMU (https://www.qemu.org), GPL-2.0-or-later
+  - plugin/cyclemodel.c follows the scaled-number option parsing and the time-control pattern of
+    contrib/plugins/ips.c, Copyright (c) 2023 Linaro Ltd, and is built against include/plugins/
+    qemu-plugin.h, Copyright (C) 2017 Emilio G. Cota, Copyright (C) 2019 Linaro.
+
+PicoRV32 (https://github.com/YosysHQ/picorv32), ISC License
+  Copyright (C) 2015 - 2021  Claire Xenia Wolf <claire@yosyshq.com>
+  - models/picorv32.toml and models/picorv32_mn.toml use the cycles-per-instruction figures of
+    the PicoRV32 README. The RTL is fetched at build time and is not part of this distribution.
+
+Capstone (https://www.capstone-engine.org), BSD-style license
+  Copyright (c) 2013, COSEINC. Fetched and built at setup time; not part of this distribution.
+
+Arm Cortex-M3 Technical Reference Manual (ARM DDI 0337H), Copyright Arm Limited
+  Not distributed. models/extracted/cortex_m3.toml cites it by page and by hashed references.

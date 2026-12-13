@@ -1,0 +1,79 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+# PicoRV32 timing description written against disassembly mnemonics instead of
+# encodings. This is the form a datasheet converter can produce: the documents
+# name instructions ("branch", "load", "jalr"), not bit patterns.
+#
+# Same costs and sources as picorv32.toml. QEMU's RISC-V disassembler prints
+# pseudo-instructions (mv, j, ret, bnez, neg, ...), so each class lists them.
+
+core = "picorv32-mnemonic"
+hz = "100m"
+default = 3
+default_source = "assumption: not in README, charged like 'ALU reg + immediate'"
+default_assumed = true
+
+[[rule]]
+name = "jal"
+mnemonic = "^(jal|j)$"
+cycles = 3
+source = "README CPI table: 'direct jump (jal)' = 3"
+
+[[rule]]
+name = "jalr"
+mnemonic = "^(jalr|jr|ret)$"
+cycles = 6
+source = "README CPI table: 'indirect jump (jalr)' = 6"
+
+[[rule]]
+name = "branch"
+mnemonic = "^(beq|bne|blt|bge|bltu|bgeu|beqz|bnez|blez|bgez|bltz|bgtz|bgt|ble|bgtu|bleu)$"
+cycles = 3
+branch_taken_extra = 2
+source = "README CPI table: 'branch (not taken)' = 3, 'branch (taken)' = 5"
+
+[[rule]]
+name = "load"
+mnemonic = "^l(b|h|w|bu|hu)$"
+cycles = 5
+mem = true
+source = "README CPI table: 'memory load' = 5"
+
+[[rule]]
+name = "store"
+mnemonic = "^s(b|h|w)$"
+cycles = 5
+mem = true
+source = "README CPI table: 'memory store' = 5"
+
+[[rule]]
+name = "shift"
+mnemonic = "^(sll|srl|sra|slli|srli|srai)$"
+n = "last"
+cycles = "4 + ((n & 31) >> 2) + (n & 3)"
+source = "README CPI table: 'shift operations' = 4-14; the formula is inferred from the two-stage shifter and the 4-14 range"
+assumed = true
+
+[[rule]]
+name = "mul"
+mnemonic = "^mul$"
+cycles = 40
+source = "README: 'a MUL instruction will execute in 40 cycles' (ENABLE_MUL)"
+
+[[rule]]
+name = "mulh"
+mnemonic = "^mulh(su|u)?$"
+cycles = 72
+source = "README: 'a MULH[SU|U] instruction will execute in 72 cycles' (ENABLE_MUL)"
+
+[[rule]]
+name = "div"
+mnemonic = "^(div|divu|rem|remu)$"
+cycles = 40
+source = "README: 'a DIV[U]/REM[U] instruction will execute in 40 cycles' (ENABLE_DIV)"
+
+[[rule]]
+name = "alu"
+mnemonic = "^(add|sub|and|or|xor|slt|sltu|addi|andi|ori|xori|slti|sltiu|mv|li|not|neg|nop|seqz|snez|sltz|sgtz|sext\\.b|sext\\.h|zext\\.b)$"
+cycles = 3
+source = "README CPI table: 'ALU reg + immediate' = 3, 'ALU reg + reg' = 3"

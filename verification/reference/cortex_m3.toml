@@ -1,0 +1,224 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+# Cortex-M3 timing description, from the Cortex-M3 Technical Reference Manual
+# (ARM DDI 0337H, r2p0), section 3.3 "Instruction set summary":
+#   Table 3-1 "Cortex-M3 instruction set summary" (Cycles column) and
+#   section 3.3.2 "Load/store timings".
+# The cycle counts in the TRM are "based on a system with zero wait states".
+#
+# Where the TRM gives a range instead of a formula, the range is a [[param]];
+# the plugin option bound=min|mid|max selects the value, so a run with
+# bound=min and one with bound=max give a documented lower and upper bound.
+# Not modelled (no information in the manual or out of scope): unaligned access
+# penalties, store-buffer stalls, WFI/WFE waiting (W), barrier cycles (B),
+# interrupt entry/exit, flash/bus wait states.
+
+core = "cortex-m3"
+hz = "100m"
+
+default = 1
+default_source = "Cortex-M3 TRM (DDI0337H) Table 3-1, PDF pp.32-36: the move, add, subtract, compare, logic, shift, rotate, extend, bit-field and reverse rows are listed with a cost of one cycle."
+
+[[param]]
+name = "P"
+min = 1
+max = 3
+source = "TRM PDF p.32, abbreviation P: the pipeline refill costs between 1 and 3 cycles depending on alignment, width and early address speculation."
+
+[[param]]
+name = "DIV"
+min = 2
+max = 12
+source = "TRM Table 3-1 (PDF p.33) lists SDIV/UDIV with a range of 2 to 12 cycles; footnote b attributes it to early termination on leading ones and zeroes, no formula given."
+
+[[param]]
+name = "LMUL"
+min = 3
+max = 5
+source = "TRM Table 3-1 (PDF p.33) lists SMULL/UMULL with a range of 3 to 5 cycles; footnote a attributes it to early termination on operand size, no formula given."
+
+[[param]]
+name = "LMLA"
+min = 4
+max = 7
+source = "TRM Table 3-1 (PDF p.33) lists SMLAL/UMLAL with a range of 4 to 7 cycles; footnote a attributes it to early termination on operand size, no formula given."
+
+[[param]]
+name = "IT"
+min = 0
+max = 1
+source = "TRM Table 3-1 footnote e (PDF p.36): an IT can be folded into a preceding 16-bit instruction and then costs no cycle; whether it folds is not specified."
+
+[[param]]
+name = "SYS"
+min = 1
+max = 2
+source = "TRM Table 3-1 (PDF p.35) lists CPSID, CPSIE, MRS and MSR with a cost of 1 or 2 cycles."
+
+# ---- control transfers ----
+
+[[rule]]
+name = "pop_pc"
+mnemonic = "^pop(\\.w)?$"
+text = "\\bpc\\b"
+n = "reglist"
+cycles = "1 + n + P"
+source = "TRM Table 3-1 (PDF p.35), POP with PC in the list: 1 + N + P, N counting PC."
+
+[[rule]]
+name = "ldm_pc"
+mnemonic = "^ldm(ia|db|fd|ea)?(\\.w)?$"
+text = "\\bpc\\b"
+n = "reglist"
+cycles = "1 + n + P"
+source = "TRM Table 3-1 (PDF p.34), LDM with PC in the list: 1 + N + P."
+
+[[rule]]
+name = "ldr_pc"
+mnemonic = "^ldr(\\.w)?$"
+text = "^ldr(\\.w)?\\s+pc,"
+cycles = "2 + P"
+source = "TRM Table 3-1 (PDF p.34), LDR to PC: 2 + P. Section 3.3.2 (PDF p.36) gives a minimum of five cycles (2 for the load, 3 for the refill), which corresponds to P = 3."
+
+[[rule]]
+name = "alu_pc"
+mnemonic = "^(mov|add)(\\.w)?$"
+text = "^(mov|add)(\\.w)?\\s+pc,"
+cycles = "1 + P"
+source = "TRM Table 3-1 (PDF p.32), MOV to PC and ADD to PC: 1 + P."
+
+[[rule]]
+name = "table_branch"
+mnemonic = "^tb[bh]$"
+cycles = "2 + P"
+source = "TRM Table 3-1 (PDF p.35), TBB/TBH: 2 + P. Section 3.3.2 (PDF p.37) gives a minimum of six cycles (2 load, 1 add, 3 refill)."
+
+[[rule]]
+name = "branch_exchange"
+mnemonic = "^(bx|blx)$"
+cycles = "1 + P"
+source = "TRM Table 3-1 (PDF p.35), BX and BLX: 1 + P."
+
+[[rule]]
+name = "branch_link"
+mnemonic = "^bl$"
+cycles = "1 + P"
+source = "TRM Table 3-1 (PDF p.35), BL: 1 + P."
+
+[[rule]]
+name = "branch_uncond"
+mnemonic = "^b(\\.w|\\.n)?$"
+cycles = "1 + P"
+source = "TRM Table 3-1 (PDF p.35), unconditional B: 1 + P."
+
+[[rule]]
+name = "branch_cond"
+mnemonic = "^b(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)(\\.w|\\.n)?$"
+cycles = 1
+branch_taken_extra = "P"
+source = "TRM Table 3-1 (PDF p.35), conditional B: 1 cycle, or 1 + P when taken; footnote d (PDF p.36) states the one-cycle case is the not-taken one."
+
+[[rule]]
+name = "compare_branch"
+mnemonic = "^cb(n)?z$"
+cycles = 1
+branch_taken_extra = "P"
+source = "TRM Table 3-1 (PDF p.35), CBZ/CBNZ: 1 cycle, or 1 + P when taken."
+
+# ---- multiple loads and stores ----
+
+[[rule]]
+name = "multiple"
+mnemonic = "^(ldm|stm|push|pop)(ia|db|fd|ea)?(\\.w)?$"
+n = "reglist"
+cycles = "1 + n"
+source = "TRM Table 3-1 (PDF pp.34-35), LDM/STM/PUSH/POP: 1 + N. Section 3.3.2 (PDF p.37) gives nine cycles for an eight-register store."
+
+[[rule]]
+name = "double"
+mnemonic = "^(ldrd|strd)$"
+cycles = 3
+source = "TRM Table 3-1 (PDF p.34), LDRD/STRD: 1 + N with N = 2. Section 3.3.2 (PDF p.37) gives three cycles when not stalled."
+mem = true
+
+# ---- single loads and stores ----
+
+[[rule]]
+name = "load"
+mnemonic = "^ldr(b|h|sb|sh)?(t)?(ex(b|h)?)?(\\.w|\\.n)?$"
+cycles = 2
+mem = true
+source = "TRM Table 3-1 (PDF pp.34-35), single loads and LDREX: 2 cycles; footnote c (PDF p.36) says neighbouring loads and stores can pipeline."
+
+[[rule]]
+name = "store_exclusive"
+mnemonic = "^strex(b|h)?$"
+cycles = 2
+mem = true
+source = "TRM Table 3-1 (PDF p.35), STREX: 2 cycles. Section 3.3.2 (PDF p.37) says STREX pipelines like LDR."
+
+[[rule]]
+name = "store_reg"
+mnemonic = "^str(b|h)?(t)?(\\.w|\\.n)?$"
+text = "\\[\\s*\\w+\\s*,\\s*[a-z]"
+cycles = 2
+mem = true
+source = "TRM Table 3-1 (PDF p.34), STR: 2 cycles, footnote c. Section 3.3.2 (PDF p.37): a store pipelines only when it follows a load. Register-offset form."
+
+[[rule]]
+name = "store_imm"
+mnemonic = "^str(b|h)?(t)?(\\.w|\\.n)?$"
+cycles = 1
+mem = true
+source = "TRM section 3.3.2 (PDF p.36) says an immediate-offset STR is always one cycle, while Table 3-1 (PDF p.34) lists STR as 2 cycles (footnote c). The two statements conflict; the prose is used for the immediate-offset form."
+assumed = true
+
+# ---- multiply and divide ----
+
+[[rule]]
+name = "mul_accumulate"
+mnemonic = "^(mla|mls)$"
+cycles = 2
+source = "TRM Table 3-1 (PDF p.33), MLA and MLS: 2 cycles."
+
+[[rule]]
+name = "long_multiply"
+mnemonic = "^(smull|umull)$"
+cycles = "LMUL"
+source = "TRM Table 3-1 (PDF p.33), SMULL/UMULL: 3 to 5 cycles."
+
+[[rule]]
+name = "long_multiply_accumulate"
+mnemonic = "^(smlal|umlal)$"
+cycles = "LMLA"
+source = "TRM Table 3-1 (PDF p.33), SMLAL/UMLAL: 4 to 7 cycles."
+
+[[rule]]
+name = "divide"
+mnemonic = "^(sdiv|udiv)$"
+cycles = "DIV"
+source = "TRM Table 3-1 (PDF p.33), SDIV/UDIV: 2 to 12 cycles."
+
+# ---- miscellaneous ----
+
+[[rule]]
+name = "if_then"
+mnemonic = "^it[te]{0,3}$"
+cycles = "IT"
+source = "TRM Table 3-1 (PDF p.35), IT: 1 cycle, with footnote e (PDF p.36) allowing folding to zero."
+
+[[rule]]
+name = "system_access"
+mnemonic = "^(cpsid|cpsie|mrs|msr)$"
+cycles = "SYS"
+source = "TRM Table 3-1 (PDF p.35), CPSID, CPSIE, MRS, MSR: 1 or 2 cycles."
+
+# ---- pipelining of neighbouring loads and stores ----
+
+[[pair]]
+name = "load_pipelining"
+prev = ["load"]
+next = ["load", "store_reg"]
+discount = 1
+independent = true
+source = "TRM section 3.3.2 (PDF p.37): a load followed by a load or store whose address does not use the first load's destination saves one cycle on the second instruction. The manual's worked examples (two loads: 3 cycles; three loads: 4 cycles) follow this rule."

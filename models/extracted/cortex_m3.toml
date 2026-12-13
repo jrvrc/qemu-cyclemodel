@@ -1,0 +1,400 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+# Cortex-M3 timing description extracted from ARM DDI 0337H, section 3.3
+# (Table 3-1 and "Load/store timings"). Costs assume zero wait states.
+
+core = "cortex-m3"
+hz = "100m"
+default = 1
+default_source = "The document states no default cost. Most rows of Table 3-1 are 1 cycle, so instructions matched by no rule are charged 1 cycle; this is an inference."
+default_assumed = true
+
+[[param]]
+name = "P"
+min = 1
+max = 3
+source = "[p.32 #1f086fe18c2f] (PDF PAGE 32)"
+
+[[param]]
+name = "MULL"
+min = 3
+max = 5
+source = "[p.33 #a3f1d3edfe34] (PDF PAGE 33)"
+
+[[param]]
+name = "MLAL"
+min = 4
+max = 7
+source = "[p.33 #f92f714fed8e] (PDF PAGE 33)"
+
+[[param]]
+name = "DIV"
+min = 2
+max = 12
+source = "[p.33 #bb55a9bff3d8] (PDF PAGE 33)"
+
+[[param]]
+name = "CPS"
+min = 1
+max = 2
+source = "[p.35 #0d5879f24ee1] (PDF PAGE 35)"
+
+[[param]]
+name = "MRS"
+min = 1
+max = 2
+source = "[p.35 #ac187c37028a] (PDF PAGE 35)"
+
+[[param]]
+name = "MSR"
+min = 1
+max = 2
+source = "[p.35 #2f162d782b8e] (PDF PAGE 35)"
+
+# ---- writes to PC (specific rules before the general ones) ----
+
+[[rule]]
+name = "mov_pc"
+mnemonic = '^movs?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+text = '^\S+\s+pc\s*,'
+cycles = "1 + P"
+source = "[p.32 #4b420ebfb5b6] (PDF PAGE 32)"
+
+[[rule]]
+name = "add_pc"
+mnemonic = '^adds?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+text = '^\S+\s+pc\s*,'
+cycles = "1 + P"
+source = "[p.32 #73c9c903eed0] (PDF PAGE 32)"
+
+[[rule]]
+name = "ldr_pc"
+mnemonic = '^ldr(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+text = '^\S+\s+pc\s*,'
+cycles = "2 + P"
+mem = true
+source = "[p.34 #b2d0251c2e60] (PDF PAGE 34)"
+
+[[rule]]
+name = "ldm_pc"
+mnemonic = '^ldm(ia|fd|db|ea)?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+text = '\bpc\}'
+cycles = "1 + n + P"
+n = "reglist"
+mem = true
+source = "[p.34 #127f4908854d] (PDF PAGE 34)"
+
+[[rule]]
+name = "pop_pc"
+mnemonic = '^pop(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+text = '\bpc\}'
+cycles = "1 + n + P"
+n = "reglist"
+mem = true
+source = "[p.35 #a2f9230719b4] (PDF PAGE 35)"
+
+[[rule]]
+name = "tbb_tbh"
+mnemonic = '^tb[bh](eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = "2 + P"
+assumed = true
+source = "Table row [p.35 #e7eddafac57e] and [p.35 #8bb8e6b2570d] (PDF PAGE 35) were chosen over the prose [p.37 #ee3029dcc22c] (PDF PAGE 37), which sums to 3 + P with P = 3 (see report, contradictions)."
+
+# ---- loads and stores ----
+
+[[rule]]
+name = "ldrd"
+mnemonic = '^ldrd(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = 3
+mem = true
+source = "[p.34 #2cacc9757a5f] (PDF PAGE 34); two registers are transferred, and [p.37 #ead9c8fac1cf] (PDF PAGE 37)"
+
+[[rule]]
+name = "strd"
+mnemonic = '^strd(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = 3
+mem = true
+source = "[p.34 #3f4b493786df] (PDF PAGE 34); two registers are transferred, and [p.37 #ead9c8fac1cf] (PDF PAGE 37)"
+
+[[rule]]
+name = "ldm"
+mnemonic = '^ldm(ia|fd|db|ea)?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+cycles = "1 + n"
+n = "reglist"
+mem = true
+source = "[p.34 #7c2a553e83c9] (PDF PAGE 34)"
+
+[[rule]]
+name = "stm"
+mnemonic = '^stm(ia|fd|db|ea)?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+cycles = "1 + n"
+n = "reglist"
+mem = true
+source = "[p.34 #d83469d0426b] (PDF PAGE 34)"
+
+[[rule]]
+name = "push"
+mnemonic = '^push(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+cycles = "1 + n"
+n = "reglist"
+mem = true
+source = "[p.35 #ba4b3ef6b661] (PDF PAGE 35) and [p.35 #1c729f63955c] (PDF PAGE 35)"
+
+[[rule]]
+name = "pop"
+mnemonic = '^pop(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+cycles = "1 + n"
+n = "reglist"
+mem = true
+source = "[p.35 #92ef9078cfbb] (PDF PAGE 35)"
+
+[[rule]]
+name = "ldrex"
+mnemonic = '^ldrex[bh]?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = 2
+mem = true
+source = "[p.35 #57f0c199456b] and [p.35 #0d59c931db12] and [p.35 #59ab80d22593] (PDF PAGE 35)"
+
+[[rule]]
+name = "strex"
+mnemonic = '^strex[bh]?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = 2
+mem = true
+source = "[p.35 #9a5244292182] and [p.35 #c3e1cbb91116] and [p.35 #6ae85e24b2fe] (PDF PAGE 35)"
+
+[[rule]]
+name = "load_update"
+mnemonic = '^ldr(s?[bh])?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+text = '\]!|\],'
+cycles = 2
+mem = true
+source = "[p.36 #08379c94d6be] (PDF PAGE 36)"
+
+[[rule]]
+name = "load"
+mnemonic = '^ldr(s?[bh])?t?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+cycles = 2
+mem = true
+source = "[p.34 #c3065887091a] and [p.34 #739b1047343e] and [p.34 #8cff5d6c589d] and [p.34 #cd5fbdcb326f] and [p.34 #dc34acd968f8] and [p.34 #04251ad3824b] and [p.34 #0f7b89f84c4a] (PDF PAGE 34)"
+
+[[rule]]
+name = "store"
+mnemonic = '^str(b|h)?t?(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+cycles = 2
+mem = true
+assumed = true
+source = "Table rows [p.34 #8fe1a6b190c2] and [p.34 #bfd3e8d93ffe] and [p.34 #e06ef19ef1f6] (PDF PAGE 34) were chosen over the prose [p.36 #b3bcf6fe490b] (PDF PAGE 36); see report, contradictions."
+
+[[pair]]
+name = "load_pipelining"
+prev = ["load", "ldrex", "strex"]
+next = ["load", "store", "ldrex", "strex"]
+discount = 1
+independent = true
+source = "[p.37 #74dab53375c3] (PDF PAGE 37)"
+
+# ---- branches ----
+
+[[rule]]
+name = "bcc"
+mnemonic = '^b(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)(\.w)?$'
+cycles = 1
+branch_taken_extra = "P"
+source = "[p.35 #be7717857e9c] (PDF PAGE 35)"
+
+[[rule]]
+name = "cbz"
+mnemonic = '^cbn?z$'
+cycles = 1
+branch_taken_extra = "P"
+source = "[p.35 #6c679beb43e2] and [p.35 #723e77060b62] (PDF PAGE 35)"
+
+[[rule]]
+name = "b"
+mnemonic = '^b(\.w)?$'
+cycles = "1 + P"
+source = "[p.35 #14fb370e0bd5] (PDF PAGE 35)"
+
+[[rule]]
+name = "bl"
+mnemonic = '^bl(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(\.w)?$'
+cycles = "1 + P"
+source = "[p.35 #2c380e3b11b4] (PDF PAGE 35)"
+
+[[rule]]
+name = "bx"
+mnemonic = '^bx(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = "1 + P"
+source = "[p.35 #cab0fc498a92] (PDF PAGE 35)"
+
+[[rule]]
+name = "blx"
+mnemonic = '^blx(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = "1 + P"
+source = "[p.35 #c7c55b800f75] (PDF PAGE 35)"
+
+# ---- state change, hints, barriers ----
+
+[[rule]]
+name = "it"
+mnemonic = '^it[te]{0,3}$'
+cycles = 1
+source = "[p.35 #368dce64cb54 #36c7845e0819] (PDF PAGE 35)"
+
+[[rule]]
+name = "cps"
+mnemonic = '^cps(id|ie)$'
+cycles = "CPS"
+source = "[p.35 #0d5879f24ee1] and [p.35 #1b8a4fe4db56] (PDF PAGE 35)"
+
+[[rule]]
+name = "mrs"
+mnemonic = '^mrs$'
+cycles = "MRS"
+source = "[p.35 #ac187c37028a] (PDF PAGE 35)"
+
+[[rule]]
+name = "msr"
+mnemonic = '^msr$'
+cycles = "MSR"
+source = "[p.35 #2f162d782b8e] (PDF PAGE 35)"
+
+[[rule]]
+name = "wfe_wfi"
+mnemonic = '^(wfe|wfi)(\.w)?$'
+cycles = 1
+assumed = true
+source = "Rows [p.36 #9a18aaf436cc] and [p.36 #a7a1c52a6eb7] (PDF PAGE 36): W is [p.32 #7cba8204533f] (PDF PAGE 32) and has no documented range, so only the 1 is charged."
+
+[[rule]]
+name = "isb"
+mnemonic = '^isb$'
+cycles = "1 + P"
+assumed = true
+source = "Row [p.36 #3d21b90ea0ba] (PDF PAGE 36): B has no documented maximum; the stated minimum [p.32 #f05d1de7276a] gives B = P."
+
+[[rule]]
+name = "dmb_dsb"
+mnemonic = '^(dmb|dsb)$'
+cycles = 1
+assumed = true
+source = "Rows [p.36 #34e99ef67c2c] and [p.36 #5e73c6fe1870] (PDF PAGE 36): B has no documented maximum; [p.32 #7d8060bc9f25] gives B = 0."
+
+[[rule]]
+name = "nop_sev"
+mnemonic = '^(nop|sev)(\.w)?$'
+cycles = 1
+source = "[p.36 #ca7c40af34f9] and [p.36 #f32530960925] (PDF PAGE 36)"
+
+[[rule]]
+name = "clrex"
+mnemonic = '^clrex$'
+cycles = 1
+source = "[p.35 #775df5f8528c] (PDF PAGE 35)"
+
+# ---- multiply and divide ----
+
+[[rule]]
+name = "mul"
+mnemonic = '^muls?(\.w)?$'
+cycles = 1
+source = "[p.33 #677b6f9714b7] (PDF PAGE 33)"
+
+[[rule]]
+name = "mla_mls"
+mnemonic = '^(mla|mls)(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = 2
+source = "[p.33 #0a77cd5fb55b] and [p.33 #0805fbb2e2a8] (PDF PAGE 33)"
+
+[[rule]]
+name = "mull"
+mnemonic = '^(smull|umull)(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = "MULL"
+source = "[p.33 #a3f1d3edfe34] and [p.33 #28956b169531] (PDF PAGE 33)"
+
+[[rule]]
+name = "mlal"
+mnemonic = '^(smlal|umlal)(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = "MLAL"
+source = "[p.33 #f92f714fed8e] and [p.33 #fce582fb3b1a] (PDF PAGE 33)"
+
+[[rule]]
+name = "div"
+mnemonic = '^(sdiv|udiv)(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?$'
+cycles = "DIV"
+source = "[p.33 #bb55a9bff3d8] and [p.33 #bf7c15d098b5] (PDF PAGE 33)"
+
+# ---- single-cycle data processing ----
+
+[[rule]]
+name = "mov"
+mnemonic = '^(movs?|movw|movt|mvns?)(\.w)?$'
+cycles = 1
+source = "[p.32 #ec6a8bb20baf] and [p.32 #78f2f799b913] and [p.32 #00fa5cffccc4] and [p.33 #15b743ad77bb] (PDF PAGE 32)"
+
+[[rule]]
+name = "add_sub"
+mnemonic = '^(adds?|addw|adcs?|adr|subs?|subw|sbcs?|rsbs?)(\.w)?$'
+cycles = 1
+source = "[p.32 #d591f3b3d3f0] and [p.32 #9def676fb257] and [p.32 #f65334e1c36d] (PDF PAGE 32) and [p.33 #984c7c573dfc] and [p.33 #0c293a809ad1] and [p.33 #71c1f55b53ae] (PDF PAGE 33)"
+
+[[rule]]
+name = "saturate"
+mnemonic = '^[su]sat$'
+cycles = 1
+source = "[p.33 #17a442412025] and [p.33 #3fa185c14ed9] (PDF PAGE 33)"
+
+[[rule]]
+name = "compare"
+mnemonic = '^(cmp|cmn)(\.w)?$'
+cycles = 1
+source = "[p.33 #2028403d806b] and [p.33 #d50d9d041a16] (PDF PAGE 33)"
+
+[[rule]]
+name = "logical"
+mnemonic = '^(ands?|eors?|orrs?|orns?|bics?|tst)(\.w)?$'
+cycles = 1
+source = "[p.33 #bcf57b0af164] and [p.33 #62c68cb19868] and [p.33 #e0caa9658372] and [p.33 #08ec2fde6d72] and [p.33 #fdd015afa35f] and [p.33 #8e1b2a8363b3] (PDF PAGE 33)"
+
+[[rule]]
+name = "teq"
+mnemonic = '^teq(\.w)?$'
+cycles = 1
+assumed = true
+source = "The row [p.33 #fe1e019891e6] (PDF PAGE 33) has no Cycles entry; 1 cycle is inferred from the neighbouring test row [p.33 #8e1b2a8363b3]."
+
+[[rule]]
+name = "shift"
+mnemonic = '^(lsls?|lsrs?|asrs?)(\.w)?$'
+cycles = 1
+source = "[p.33 #7a4847c3fa16] and [p.33 #5a045e5c5d57] and [p.33 #56c645812e65] and [p.33 #0504758bedc8] and [p.33 #60abecbfba5c] and [p.33 #b118dcf72d71] (PDF PAGE 33)"
+
+[[rule]]
+name = "rotate"
+mnemonic = '^(rors?|rrxs?)(\.w)?$'
+cycles = 1
+source = "[p.34 #5e9dc6ebea69] and [p.34 #b105f79d4591] and [p.34 #2c5540d525b1] (PDF PAGE 34)"
+
+[[rule]]
+name = "clz"
+mnemonic = '^clz$'
+cycles = 1
+source = "[p.34 #9edd674e47b9] (PDF PAGE 34)"
+
+[[rule]]
+name = "extend"
+mnemonic = '^[su]xt[bh](\.w)?$'
+cycles = 1
+source = "[p.35 #b32a90d534f0] and [p.35 #88226538f11c] and [p.35 #6478eafd42ba] and [p.35 #15a2c64a7002] (PDF PAGE 35)"
+
+[[rule]]
+name = "bitfield"
+mnemonic = '^(ubfx|sbfx|bfc|bfi)$'
+cycles = 1
+source = "[p.36 #20cef4c1491d] and [p.36 #e7a62f501db8] and [p.36 #43307be76d64] and [p.36 #7caee62bde27] (PDF PAGE 36)"
+
+[[rule]]
+name = "reverse"
+mnemonic = '^(rev|rev16|revsh|rbit)(\.w)?$'
+cycles = 1
+source = "[p.36 #13f6a7586017] and [p.36 #7266d29b395d] and [p.36 #ac1040077fb6] and [p.36 #83f19b09cf41] (PDF PAGE 36)"

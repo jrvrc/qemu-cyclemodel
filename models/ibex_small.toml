@@ -1,0 +1,73 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+# Ibex timing description, 'small' configuration of ibex_configs.yaml:
+# 2-stage pipeline, no branch target ALU, fast multi-cycle multiplier, no
+# writeback stage, no instruction cache. Memory that responds in the minimum
+# time (one cycle).
+#
+# Source: Ibex Reference Guide, "Pipeline Details", section "Multi- and
+# Single-Cycle Instructions"
+# https://ibex-core.readthedocs.io/en/latest/03_reference/pipeline_details.html
+#
+# The documentation counts *stall* cycles: "when an instruction stalls for X
+# cycles X + 1 cycles pass before a new instruction enters the ID/EX stage".
+# The cost of an instruction below is therefore 1 + stall cycles.
+
+core = "ibex-small"
+hz = "100m"
+
+# Integer computational and CSR access instructions stall 0 cycles.
+default = 1
+default_source = "doc table: 'Integer Computational' 0 stall cycles, 'CSR Access' 0 stall cycles"
+
+[[rule]]
+name = "jal"
+match = [[0x0000007f, 0x0000006f]]
+cycles = 2
+source = "doc table: 'Jump' stalls 1 - N cycles (minimum 1 with an instant instruction memory)"
+
+[[rule]]
+name = "jalr"
+match = [[0x0000707f, 0x00000067]]
+cycles = 2
+source = "doc table: 'Jump' stalls 1 - N cycles (minimum 1 with an instant instruction memory)"
+
+[[rule]]
+name = "branch"
+match = [[0x0000007f, 0x00000063]]
+cycles = 1
+branch_taken_extra = 2
+source = "doc table: 'Branch (Not-Taken)' 0 stall; 'Branch (Taken)' 2 - N stall cycles (no Branch Target ALU)"
+
+[[rule]]
+name = "load"
+match = [[0x0000007f, 0x00000003]]
+cycles = 2
+mem = true
+source = "doc table: 'Load/Store' stalls 1 - N cycles (minimum 1 to await the response)"
+
+[[rule]]
+name = "store"
+match = [[0x0000007f, 0x00000023]]
+cycles = 2
+mem = true
+source = "doc table: 'Load/Store' stalls 1 - N cycles (minimum 1 to await the response)"
+
+[[rule]]
+name = "mul"
+match = [[0xfe00707f, 0x02000033]]
+cycles = 3
+source = "doc table: 'Multiplication' with the Fast Multi-Cycle Multiplier stalls 2 cycles for MUL"
+
+[[rule]]
+name = "mulh"
+match = [[0xfe00707f, 0x02001033], [0xfe00707f, 0x02002033], [0xfe00707f, 0x02003033]]
+cycles = 4
+source = "doc table: 'Multiplication' with the Fast Multi-Cycle Multiplier stalls 3 cycles for MULH"
+
+[[rule]]
+name = "div"
+match = [[0xfe00707f, 0x02004033], [0xfe00707f, 0x02005033], [0xfe00707f, 0x02006033], [0xfe00707f, 0x02007033]]
+n = "reg:20:5"
+cycles = "2 + 36 * (n != 0)"
+source = "doc table: 'Division Remainder' stalls 1 cycle if divide by 0, otherwise 37 cycles (full long division)"

@@ -1,0 +1,100 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+# PicoRV32 timing description (RV32IM, dual-port register file, ENABLE_MUL,
+# ENABLE_DIV, two-stage shifter), memory that answers within one clock cycle.
+#
+# Source: PicoRV32 README, section "Cycles per Instruction Performance"
+# https://github.com/YosysHQ/picorv32
+#
+# Every rule carries its provenance. assumed = true marks values that the
+# source does not state and that were inferred.
+
+core = "picorv32"
+hz = "100m"
+
+# Instructions matched by no rule. The README lists no cost for lui/auipc, csr,
+# fence, ecall or ebreak; they are charged like ALU operations.
+default = 3
+default_source = "assumption: not in README, charged like 'ALU reg + immediate'"
+default_assumed = true
+
+# Matching is first-rule-wins. match = [[mask, value], ...] on the instruction word.
+
+[[rule]]
+name = "jal"
+match = [[0x0000007f, 0x0000006f]]
+cycles = 3
+source = "README CPI table: 'direct jump (jal)' = 3"
+
+[[rule]]
+name = "jalr"
+match = [[0x0000707f, 0x00000067]]
+cycles = 6
+source = "README CPI table: 'indirect jump (jalr)' = 6"
+
+[[rule]]
+name = "branch"
+match = [[0x0000007f, 0x00000063]]
+cycles = 3
+branch_taken_extra = 2
+source = "README CPI table: 'branch (not taken)' = 3, 'branch (taken)' = 5"
+
+[[rule]]
+name = "load"
+match = [[0x0000007f, 0x00000003]]
+cycles = 5
+mem = true
+source = "README CPI table: 'memory load' = 5"
+
+[[rule]]
+name = "store"
+match = [[0x0000007f, 0x00000023]]
+cycles = 5
+mem = true
+source = "README CPI table: 'memory store' = 5"
+
+[[rule]]
+name = "shift_imm"
+match = [[0xfe00707f, 0x00001013], [0xfe00707f, 0x00005013], [0xfe00707f, 0x40005013]]
+n = "imm:20:5"
+cycles = "4 + (n >> 2) + (n & 3)"
+source = "README CPI table: 'shift operations' = 4-14; the formula is inferred from the two-stage shifter and the 4-14 range"
+assumed = true
+
+[[rule]]
+name = "shift_reg"
+match = [[0xfe00707f, 0x00001033], [0xfe00707f, 0x00005033], [0xfe00707f, 0x40005033]]
+n = "reg:20:5"
+cycles = "4 + ((n & 31) >> 2) + (n & 3)"
+source = "README CPI table: 'shift operations' = 4-14; the formula is inferred from the two-stage shifter and the 4-14 range"
+assumed = true
+
+[[rule]]
+name = "mul"
+match = [[0xfe00707f, 0x02000033]]
+cycles = 40
+source = "README: 'a MUL instruction will execute in 40 cycles' (ENABLE_MUL)"
+
+[[rule]]
+name = "mulh"
+match = [[0xfe00707f, 0x02001033], [0xfe00707f, 0x02002033], [0xfe00707f, 0x02003033]]
+cycles = 72
+source = "README: 'a MULH[SU|U] instruction will execute in 72 cycles' (ENABLE_MUL)"
+
+[[rule]]
+name = "div"
+match = [[0xfe00707f, 0x02004033], [0xfe00707f, 0x02005033], [0xfe00707f, 0x02006033], [0xfe00707f, 0x02007033]]
+cycles = 40
+source = "README: 'a DIV[U]/REM[U] instruction will execute in 40 cycles' (ENABLE_DIV)"
+
+[[rule]]
+name = "alu_reg_imm"
+match = [[0x0000007f, 0x00000013]]
+cycles = 3
+source = "README CPI table: 'ALU reg + immediate' = 3"
+
+[[rule]]
+name = "alu_reg_reg"
+match = [[0x0000007f, 0x00000033]]
+cycles = 3
+source = "README CPI table: 'ALU reg + reg' = 3"
