@@ -9,19 +9,39 @@ QEMU executes firmware quickly but does not model how long instructions take: it
 
 The longer-term goal is to connect such a microcontroller model to loosely-timed SystemC peripheral models through Vector SIL Kit (see `docs/research_options.md`). A first, **observe-only** step is implemented in `silkit/`: the plugin publishes bus transactions over SIL Kit and a SystemC participant drives any TLM-2.0 target, logging the plugin's per-access cycle charge and the model's annotated delay for comparison. QEMU does not yet wait for the model's delay (closed-loop coupling is not implemented).
 
+## Measured effect of the plugin
+
+The plugin does **not** copy a SystemC model's delay: the SIL Kit link is observe-only, so the agreement below is configured, not automatic. It also does not guarantee exact datasheet timing. What it does is charge every instruction its documented cost (loads/stores, multiply/divide, branches, pipeline refills, memory wait states) and advance QEMU's virtual clock, so guest time and bus-transaction timestamps reflect the core instead of one flat cycle per instruction. How close it gets depends on the document: exact against PicoRV32 RTL at zero wait states, but up to about 11 % (PicoRV32) and 21 % (Ibex) off where the manual is silent about fetch wait states, and only ranges for Cortex-M3 (see [Results](#results)).
+
+The measurement uses the same firmware, the same SystemC peripheral (64-byte window, 10 ns `b_transport`), the same 100 MHz clock and the same 48 accesses, through the same SIL Kit bridge. The baseline is the plugin with `models/flat.toml`: one cycle per instruction and no memory wait states, which is the granularity of QEMU's `-icount`. Stock QEMU has no SIL Kit path of its own, so this is the timing-less baseline. The second run uses `models/picorv32.toml` plus one wait-state cycle per peripheral access:
+
+| Metric | Flat 1-cycle (icount-like) | PicoRV32 datasheet |
+|---|---:|---:|
+| total guest cycles | 251 | 1009 |
+| total guest time | 2.510 us | 10.090 us |
+| first peripheral access | 180 ns | 660 ns |
+| last peripheral access | 2350 ns | 9520 ns |
+| access window | 2170 ns | 8860 ns |
+| plugin charge per access | 0 ns | 10 ns |
+| SystemC delay per access | 10 ns | 10 ns |
+| plugin vs model, total | -480 ns | 0 ns (48/48 within 1 ns) |
+
+Without instruction-level costs QEMU makes the guest **4.02x faster** and compresses the peripheral access window by **4.08x**, and it charges nothing for bus accesses. With the PicoRV32 description the guest takes 10.09 us instead of 2.51 us and the 10 ns per-access charge matches the model exactly. This is realistic, provenance-backed timing at QEMU speed, not universal cycle accuracy. Reproduce with `bash silkit/run_comparison.sh` (see [SIL Kit and SystemC](#sil-kit-and-systemc-observe-only)).
+
 ## Contents
 
-1. [Quick start](#quick-start)
-2. [Using the plugin](#using-the-plugin)
-3. [The timing description format](#the-timing-description-format)
-4. [Adding a core](#adding-a-core)
-5. [SIL Kit and SystemC (observe-only)](#sil-kit-and-systemc-observe-only)
-6. [The datasheet2timing agent](#the-datasheet2timing-agent)
-7. [Results](#results)
-8. [Findings](#findings)
-9. [Limitations](#limitations)
-10. [Repository layout](#repository-layout)
-11. [Versions and licences](#versions-and-licences)
+1. [Measured effect of the plugin](#measured-effect-of-the-plugin)
+2. [Quick start](#quick-start)
+3. [Using the plugin](#using-the-plugin)
+4. [The timing description format](#the-timing-description-format)
+5. [Adding a core](#adding-a-core)
+6. [SIL Kit and SystemC (observe-only)](#sil-kit-and-systemc-observe-only)
+7. [The datasheet2timing agent](#the-datasheet2timing-agent)
+8. [Results](#results)
+9. [Findings](#findings)
+10. [Limitations](#limitations)
+11. [Repository layout](#repository-layout)
+12. [Versions and licences](#versions-and-licences)
 
 ## Quick start
 
@@ -150,24 +170,7 @@ cmake -S silkit -B silkit/build && cmake --build silkit/build
 bash silkit/run_demo.sh
 ```
 
-The demo maps a synthetic 64-byte window at `0x80100000`, charges one wait-state cycle per access (`wait=`) and gives the model 10 ns latency, so the two timings should agree. Plugin options are `silkit=<name>`, `silkit-uri=`, `silkit-topic=`, `silkit-log=` and `io=<base>:<size>` (repeatable); without `io=`, real MMIO accesses are forwarded. The run writes `silkit/run/systemc.jsonl` and `silkit/run/qemu.jsonl`; `scripts/compare_silkit_timing.py` joins them and reports the timing difference. `fw/silkit_demo.c` is the test firmware. See `silkit/README.md` for the wire format and the closed-loop direction.
-
-### Measured comparison: flat timing vs datasheet timing
-
-Stock QEMU cannot reach SIL Kit at all: the only bridge is in the plugin. The baseline is therefore the same bridge with `models/flat.toml`: one cycle per instruction and no memory wait states, which is the granularity of QEMU's `-icount`. The second run uses `models/picorv32.toml` plus one wait-state cycle per peripheral access. The firmware, the SystemC target (64-byte window, 10 ns `b_transport`), the 100 MHz clock and the 48 accesses are identical. Reproduce with `bash silkit/run_comparison.sh`.
-
-| Metric | Flat 1-cycle (icount-like) | PicoRV32 datasheet |
-|---|---:|---:|
-| total guest cycles | 251 | 1009 |
-| total guest time | 2.510 us | 10.090 us |
-| first peripheral access | 180 ns | 660 ns |
-| last peripheral access | 2350 ns | 9520 ns |
-| access window | 2170 ns | 8860 ns |
-| plugin charge per access | 0 ns | 10 ns |
-| SystemC delay per access | 10 ns | 10 ns |
-| plugin vs model, total | -480 ns | 0 ns (48/48 within 1 ns) |
-
-The datasheet model makes the guest **4.02x slower** in total and stretches the peripheral access window by **4.08x**. It also charges each bus access (10 ns), so the plugin and the SystemC model agree exactly; the flat model charges nothing and is 480 ns below the model. The PicoRV32 description is the one that matches the RTL exactly at zero wait states (see *Results*), so the datasheet column is the realistic timing and the flat column is what QEMU gives without instruction-level costs. (The 1009 cycles are 961 instruction cycles plus 48 configured wait-state cycles.)
+The demo maps a synthetic 64-byte window at `0x80100000`, charges one wait-state cycle per access (`wait=`) and gives the model 10 ns latency, so the two timings should agree. Plugin options are `silkit=<name>`, `silkit-uri=`, `silkit-topic=`, `silkit-log=` and `io=<base>:<size>` (repeatable); without `io=`, real MMIO accesses are forwarded. The run writes `silkit/run/systemc.jsonl` and `silkit/run/qemu.jsonl`; `scripts/compare_silkit_timing.py` joins them and reports the timing difference. `fw/silkit_demo.c` is the test firmware. See `silkit/README.md` for the wire format and the closed-loop direction. The measured flat-versus-datasheet effect is summarized at the [top of this file](#measured-effect-of-the-plugin); `bash silkit/run_comparison.sh` reproduces it.
 
 ## The datasheet2timing agent
 
