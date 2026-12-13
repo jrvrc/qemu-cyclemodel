@@ -4,7 +4,7 @@
 # Build the cyclemodel plugin against the local QEMU source tree.
 #
 # SIL Kit is optional. Point SILKIT_ROOT at an installation that contains
-# include/silkit/SilKit.hpp and lib/libsilkit.so, or provide a silkit.pc so
+# include/silkit/SilKit.hpp and lib/libSilKit.so, or provide a silkit.pc so
 # that pkg-config finds it. Without SIL Kit the plugin is built without the
 # silkit=/io= options.
 set -e
@@ -17,7 +17,7 @@ SILKIT_CFLAGS=""
 SILKIT_LIBS=""
 if [ -n "${SILKIT_ROOT:-}" ]; then
     SILKIT_CFLAGS="-I$SILKIT_ROOT/include"
-    SILKIT_LIBS="-L$SILKIT_ROOT/lib -L$SILKIT_ROOT/lib64 -Wl,-rpath,$SILKIT_ROOT/lib -Wl,-rpath,$SILKIT_ROOT/lib64 -lsilkit"
+    SILKIT_LIBS="-L$SILKIT_ROOT/lib -L$SILKIT_ROOT/lib64 -Wl,-rpath,$SILKIT_ROOT/lib -Wl,-rpath,$SILKIT_ROOT/lib64 -lSilKit"
 elif pkg-config --exists silkit 2> /dev/null; then
     SILKIT_CFLAGS="$(pkg-config --cflags silkit)"
     SILKIT_LIBS="$(pkg-config --libs silkit)"

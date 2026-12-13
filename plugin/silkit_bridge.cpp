@@ -19,7 +19,6 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
-#include <future>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -35,8 +34,6 @@ struct SilKitBridge {
     SilKit::Services::PubSub::IDataSubscriber *subscriber = nullptr;
     FILE *log = nullptr;
 
-    std::future<SilKit::Services::Orchestration::ParticipantState> lifecycle_future;
-    bool started = false;
 
     std::atomic<bool> ready{false};
     std::mutex mu;
@@ -90,8 +87,7 @@ extern "C" SilKitBridge *silkit_bridge_create(const char *name, const char *uri,
             });
 
         b->lifecycle->SetCommunicationReadyHandler([b]() { b->ready = true; });
-        b->lifecycle_future = b->lifecycle->StartLifecycle();
-        b->started = true;
+        b->lifecycle->StartLifecycle();
 
         const auto deadline =
             std::chrono::steady_clock::now() + std::chrono::milliseconds(5000);
@@ -157,13 +153,13 @@ extern "C" void silkit_bridge_destroy(SilKitBridge *b)
     if (!b) {
         return;
     }
+    /*
+     * Destroy the participant directly. Calling ILifecycleService::Stop() and
+     * waiting for its future from QEMU's atexit callback crashed inside SIL Kit
+     * 5.0.8 (RequestReplyService), while the OS is about to end the process
+     * anyway. The registry observes the disconnect.
+     */
     try {
-        if (b->lifecycle && b->started) {
-            b->lifecycle->Stop("cyclemodel done");
-            if (b->lifecycle_future.valid()) {
-                b->lifecycle_future.get();
-            }
-        }
         b->participant.reset();
     } catch (const std::exception &e) {
         fprintf(stderr, "cyclemodel: SIL Kit shutdown: %s\n", e.what());

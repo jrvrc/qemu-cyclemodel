@@ -29,14 +29,16 @@ else()
     endif()
 endif()
 
-# SIL Kit (5.x provides SilKit::silkit; fall back to SILKIT_ROOT).
+# SIL Kit (5.x provides SilKit::SilKit or SilKit::silkit; fall back to SILKIT_ROOT).
 find_package(SilKit CONFIG QUIET)
-if(TARGET SilKit::silkit)
+if(TARGET SilKit::SilKit)
+    set(SILKIT_TARGET SilKit::SilKit)
+elseif(TARGET SilKit::silkit)
     set(SILKIT_TARGET SilKit::silkit)
 elseif(DEFINED ENV{SILKIT_ROOT})
     include_directories($ENV{SILKIT_ROOT}/include)
     link_directories($ENV{SILKIT_ROOT}/lib)
-    set(SILKIT_TARGET silkit)
+    set(SILKIT_TARGET SilKit)
 else()
     message(FATAL_ERROR
         "SIL Kit not found. Install it so find_package(SilKit) works, "

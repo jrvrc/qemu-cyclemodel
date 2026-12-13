@@ -152,6 +152,23 @@ bash silkit/run_demo.sh
 
 The demo maps a synthetic 64-byte window at `0x80100000`, charges one wait-state cycle per access (`wait=`) and gives the model 10 ns latency, so the two timings should agree. Plugin options are `silkit=<name>`, `silkit-uri=`, `silkit-topic=`, `silkit-log=` and `io=<base>:<size>` (repeatable); without `io=`, real MMIO accesses are forwarded. The run writes `silkit/run/systemc.jsonl` and `silkit/run/qemu.jsonl`; `scripts/compare_silkit_timing.py` joins them and reports the timing difference. `fw/silkit_demo.c` is the test firmware. See `silkit/README.md` for the wire format and the closed-loop direction.
 
+### Measured comparison: flat timing vs datasheet timing
+
+Stock QEMU cannot reach SIL Kit at all: the only bridge is in the plugin. The baseline is therefore the same bridge with `models/flat.toml`: one cycle per instruction and no memory wait states, which is the granularity of QEMU's `-icount`. The second run uses `models/picorv32.toml` plus one wait-state cycle per peripheral access. The firmware, the SystemC target (64-byte window, 10 ns `b_transport`), the 100 MHz clock and the 48 accesses are identical. Reproduce with `bash silkit/run_comparison.sh`.
+
+| Metric | Flat 1-cycle (icount-like) | PicoRV32 datasheet |
+|---|---:|---:|
+| total guest cycles | 251 | 1009 |
+| total guest time | 2.510 us | 10.090 us |
+| first peripheral access | 180 ns | 660 ns |
+| last peripheral access | 2350 ns | 9520 ns |
+| access window | 2170 ns | 8860 ns |
+| plugin charge per access | 0 ns | 10 ns |
+| SystemC delay per access | 10 ns | 10 ns |
+| plugin vs model, total | -480 ns | 0 ns (48/48 within 1 ns) |
+
+The datasheet model makes the guest **4.02x slower** in total and stretches the peripheral access window by **4.08x**. It also charges each bus access (10 ns), so the plugin and the SystemC model agree exactly; the flat model charges nothing and is 480 ns below the model. The PicoRV32 description is the one that matches the RTL exactly at zero wait states (see *Results*), so the datasheet column is the realistic timing and the flat column is what QEMU gives without instruction-level costs. (The 1009 cycles are 961 instruction cycles plus 48 configured wait-state cycles.)
+
 ## The datasheet2timing agent
 
 `agents.md` specifies the agent: role, the information it may use, the description format, tools, procedure, done criteria and how its output is verified. Any LLM agent with file and shell access can run it; give it `agents.md` and the task parameters. The prompt used in the experiment below was, in short: *"You are the `datasheet2timing` agent; your specification is the section `datasheet2timing` of `agents.md`; datasheet text = `datasheets/DDI0337H_section_3_3.txt`; core name `cortex-m3`; write `models/extracted/cortex_m3.toml` and `models/extracted/cortex_m3_report.md`; obey the information barrier; reply with a summary of what you verified."*
@@ -269,8 +286,8 @@ README.md             this file
 LICENSE.md, LICENSES/, NOTICE   licensing (per file: GPL-2.0-or-later for the plugin, Apache-2.0 otherwise)
 agents.md             the datasheet2timing agent
 plugin/               cyclemodel.c: the QEMU plugin; silkit_bridge.*: the SIL Kit part (GPL-2.0-or-later)
-silkit/               SystemC participant (TLM initiator), demo model, CMake, run_demo.sh
-models/               timing descriptions: picorv32.toml, picorv32_mn.toml, ibex_small.toml
+silkit/               SystemC participant (TLM initiator), demo model, CMake, run_demo.sh, run_comparison.sh
+models/               timing descriptions: picorv32.toml, picorv32_mn.toml, ibex_small.toml, flat.toml (baseline)
 models/extracted/     description and report written by the agent for the Cortex-M3
 fw/                   RISC-V test firmware (bench.c workloads, silkit_demo.c, startup, linker script)
 fw_m3/                Cortex-M3 test firmware (startup, TRM worked examples, benchmark build)
@@ -283,11 +300,11 @@ docs/validation.md    detailed validation log
 docs/research_options.md   alternatives to QEMU timing and the SIL Kit design notes
 ```
 
-Main scripts: `setup.sh` (fetch/build), `run_checks.sh` (all checks), `tmc.py` (validate/compile a description), `validate.sh` / `sweep.sh` (plugin versus RTL, `CORE=picorv32|ibex`), `equiv.sh` (encoding versus mnemonic description), `exit_check.sh` (time control), `m3.sh` / `m3_bench.py` (Cortex-M3 runs and bounds), `trace.sh` / `trace_m3.sh` / `coverage.sh` (classification and coverage), `check_sources.py` / `redact_sources.py` / `agent_check.sh` (agent tools and source references), `extract_pages.py` (datasheet pages to text), `compare_silkit_timing.py` (plugin versus SystemC timing).
+Main scripts: `setup.sh` (fetch/build), `run_checks.sh` (all checks), `tmc.py` (validate/compile a description), `validate.sh` / `sweep.sh` (plugin versus RTL, `CORE=picorv32|ibex`), `equiv.sh` (encoding versus mnemonic description), `exit_check.sh` (time control), `m3.sh` / `m3_bench.py` (Cortex-M3 runs and bounds), `trace.sh` / `trace_m3.sh` / `coverage.sh` (classification and coverage), `check_sources.py` / `redact_sources.py` / `agent_check.sh` (agent tools and source references), `extract_pages.py` (datasheet pages to text), `compare_silkit_timing.py` (plugin versus SystemC timing), `summarize_silkit_run.py` (flat versus datasheet run).
 
 ## Versions and licences
 
-Pinned by `scripts/setup.sh`: QEMU 11.1.4, Capstone 5.0.3, PicoRV32 at `ef203c2`, Ibex at `741f02a`, FuseSoC 2.4.3. Used from the system: Verilator 5.020, `riscv64-unknown-elf-gcc` 13.2.0, `arm-none-eabi-gcc` 13.2.1, Python 3.12. SIL Kit and SystemC are supplied by the user for the observe-only demo (see `silkit/README.md`).
+Pinned by `scripts/setup.sh`: QEMU 11.1.4, Capstone 5.0.3, PicoRV32 at `ef203c2`, Ibex at `741f02a`, FuseSoC 2.4.3. Used from the system: Verilator 5.020, `riscv64-unknown-elf-gcc` 13.2.0, `arm-none-eabi-gcc` 13.2.1, Python 3.12. The SIL Kit comparison was measured with SIL Kit 5.0.8, SystemC 3.0.3 and xPack `riscv-none-elf-gcc` 15.2.0; these are supplied by the user (see `silkit/README.md`).
 
 This repository is licensed per file (see [`LICENSE.md`](LICENSE.md), [`LICENSES/`](LICENSES/) and [`NOTICE`](NOTICE)):
 

@@ -96,6 +96,23 @@ bash silkit/run_demo.sh
 `BASE`, `SIZE`, `WAIT_CYCLES` (plugin charge per access), `LATENCY_NS` (model
 delay), `HZ`, `MODEL`, `SILKIT_URI`, `RUN_DIR`.
 
+`run_comparison.sh` runs the same firmware twice through the same bridge and
+peripheral: once with `models/flat.toml` (one cycle per instruction, no wait
+states, the icount-like baseline) and once with `models/picorv32.toml` plus one
+wait-state cycle per access.
+
+| Metric | Flat 1-cycle | PicoRV32 datasheet |
+|---|---:|---:|
+| total guest cycles | 251 | 1009 |
+| total guest time | 2.510 us | 10.090 us |
+| first / last access | 180 / 2350 ns | 660 / 9520 ns |
+| access window | 2170 ns | 8860 ns |
+| plugin vs model | -480 ns | 0 ns (48/48) |
+
+Without instruction-level costs QEMU makes the guest 4.02x faster and compresses
+the peripheral access window by 4.08x; it also charges nothing for the bus
+accesses, while the datasheet model matches the model's annotated delay exactly.
+
 ## What is compared
 
 For every transaction the SystemC log contains the plugin's `cost_cycles`/`hz`

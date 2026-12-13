@@ -1,0 +1,12 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+#
+# Baseline for the SIL Kit comparison: no per-opcode timing. Every instruction
+# costs one cycle and memory accesses add nothing, which is the granularity of
+# QEMU's own -icount mode. Kept as a separate file so the comparison does not
+# touch the validated PicoRV32 description.
+core = "flat"
+hz = "100m"
+default = 1
+default_source = "No per-opcode timing: one cycle per instruction (icount-like baseline)."
+default_assumed = true
