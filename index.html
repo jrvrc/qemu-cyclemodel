@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cycle-cost timing for QEMU: a datasheet-driven plugin for microcontroller models</title>
+<meta name="description" content="Datasheet-driven cycle-cost timing plugin for QEMU. Charges every executed instruction its documented cost and advances QEMU&#x27;s virtual clock, validated against PicoRV32, Ibex and Cortex-M3 documentation and RTL.">
+<meta name="keywords" content="QEMU, cycle model, cycle-cost timing, instruction timing, PicoRV32, Ibex, Cortex-M3, RISC-V, Arm, datasheet, SystemC, SIL Kit, Verilator">
+<meta name="author" content="jrvrc">
+<link rel="canonical" href="https://jrvrc.github.io/qemu-cyclemodel/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Cycle-cost timing for QEMU: a datasheet-driven plugin for microcontroller models">
+<meta property="og:description" content="Datasheet-driven cycle-cost timing plugin for QEMU. Charges every executed instruction its documented cost and advances QEMU&#x27;s virtual clock, validated against PicoRV32, Ibex and Cortex-M3 documentation and RTL.">
+<meta property="og:url" content="https://jrvrc.github.io/qemu-cyclemodel/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Cycle-cost timing for QEMU">
+<meta name="twitter:description" content="Datasheet-driven cycle-cost timing plugin for QEMU. Charges every executed instruction its documented cost and advances QEMU&#x27;s virtual clock, validated against PicoRV32, Ibex and Cortex-M3 documentation and RTL.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "qemu-cyclemodel",
+  "description": "Datasheet-driven cycle-cost timing plugin for QEMU. Charges every executed instruction its documented cost and advances QEMU's virtual clock, validated against PicoRV32, Ibex and Cortex-M3 documentation and RTL.",
+  "codeRepository": "https://github.com/jrvrc/qemu-cyclemodel",
+  "programmingLanguage": ["C", "Python", "SystemC"],
+  "license": "https://www.apache.org/licenses/LICENSE-2.0"
+}
+</script>
+<style>
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+  color: #1f2328;
+  background: #ffffff;
+}
+main { max-width: 900px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1, h2, h3, h4 { line-height: 1.25; margin-top: 1.8em; margin-bottom: .6em; }
+h1 { font-size: 2rem; border-bottom: 1px solid #d0d7de; padding-bottom: .3em; }
+h2 { font-size: 1.5rem; border-bottom: 1px solid #d0d7de; padding-bottom: .3em; }
+h3 { font-size: 1.2rem; }
+a { color: #0969da; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 85%;
+  background: #f6f8fa;
+  padding: .2em .4em;
+  border-radius: 6px;
+}
+pre {
+  background: #f6f8fa;
+  padding: 1rem;
+  border-radius: 8px;
+  overflow: auto;
+}
+pre code { background: none; padding: 0; font-size: 90%; }
+table { border-collapse: collapse; margin: 1rem 0; display: block; overflow: auto; }
+th, td { border: 1px solid #d0d7de; padding: .4rem .75rem; }
+th { background: #f6f8fa; }
+blockquote { margin: 1rem 0; padding: 0 1rem; color: #57606a; border-left: .25em solid #d0d7de; }
+ul, ol { padding-left: 1.75rem; }
+hr { border: 0; border-top: 1px solid #d0d7de; margin: 2rem 0; }
+.tagline { color: #57606a; margin-top: -.5rem; }
+@media (prefers-color-scheme: dark) {
+  body { color: #e6edf3; background: #0d1117; }
+  h1, h2 { border-color: #30363d; }
+  a { color: #4493f8; }
+  code, pre, th { background: #161b22; }
+  th, td { border-color: #30363d; }
+  blockquote { color: #9198a1; border-color: #30363d; }
+  hr { border-color: #30363d; }
+}
+</style>
+</head>
+<body>
+<main>
+<p class="tagline"><a href="https://github.com/jrvrc/qemu-cyclemodel">Repository on GitHub</a></p>
+<h1 id="cycle-cost-timing-for-qemu-a-datasheet-driven-plugin-for-microcontroller-models">Cycle-cost timing for QEMU: a datasheet-driven plugin for microcontroller models</h1>
+<p>Project page: <a href="https://github.com/jrvrc/qemu-cyclemodel">https://github.com/jrvrc/qemu-cyclemodel</a></p>
+<p>QEMU executes firmware quickly but does not model how long instructions take: its <code>-icount</code> mode charges every instruction the same time. This repository contains</p>
+<ul>
+<li>a <strong>QEMU plugin</strong> (<code>plugin/cyclemodel.c</code>) that charges every executed instruction a number of clock cycles taken from a <strong>timing description</strong> file and advances QEMU's virtual clock accordingly;</li>
+<li><strong>timing descriptions</strong> for three cores, written from their documentation: PicoRV32, Ibex (RISC-V) and Cortex-M3 (Arm);</li>
+<li>an <strong>agent</strong> (<code>agents.md</code>, <code>datasheet2timing</code>) that reads the timing information from a manual and writes such a description;</li>
+<li><strong>validation</strong>: the same firmware runs on QEMU with the plugin and on the cores' RTL (Verilator) for PicoRV32 and Ibex; for Cortex-M3, where no RTL or hardware is available, the plugin is checked against the manual's own worked examples and against an independently written reference description.</li>
+</ul>
+<p>The longer-term goal is to connect such a microcontroller model to loosely-timed SystemC peripheral models through Vector SIL Kit (see <code>docs/research_options.md</code>). A first, <strong>observe-only</strong> step is implemented in <code>silkit/</code>: the plugin publishes bus transactions over SIL Kit and a SystemC participant drives any TLM-2.0 target, logging the plugin's per-access cycle charge and the model's annotated delay for comparison. QEMU does not yet wait for the model's delay (closed-loop coupling is not implemented).</p>
+<h2 id="measured-effect-of-the-plugin">Measured effect of the plugin</h2>
+<p>The plugin does <strong>not</strong> copy a SystemC model's delay: the SIL Kit link is observe-only, so the agreement below is configured, not automatic. It also does not guarantee exact datasheet timing. What it does is charge every instruction its documented cost (loads/stores, multiply/divide, branches, pipeline refills, memory wait states) and advance QEMU's virtual clock, so guest time and bus-transaction timestamps reflect the core instead of one flat cycle per instruction. How close it gets depends on the document: exact against PicoRV32 RTL at zero wait states, but up to about 11 % (PicoRV32) and 21 % (Ibex) off where the manual is silent about fetch wait states, and only ranges for Cortex-M3 (see <a href="#results">Results</a>).</p>
+<p>The measurement uses the same firmware, the same SystemC peripheral (64-byte window, 10 ns <code>b_transport</code>), the same 100 MHz clock and the same 48 accesses, through the same SIL Kit bridge. The baseline is the plugin with <code>models/flat.toml</code>: one cycle per instruction and no memory wait states, which is the granularity of QEMU's <code>-icount</code>. Stock QEMU has no SIL Kit path of its own, so this is the timing-less baseline. The second run uses <code>models/picorv32.toml</code> plus one wait-state cycle per peripheral access:</p>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th style="text-align:right">Flat 1-cycle (icount-like)</th>
+<th style="text-align:right">PicoRV32 datasheet</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>total guest cycles</td>
+<td style="text-align:right">251</td>
+<td style="text-align:right">1009</td>
+</tr>
+<tr>
+<td>total guest time</td>
+<td style="text-align:right">2.510 us</td>
+<td style="text-align:right">10.090 us</td>
+</tr>
+<tr>
+<td>first peripheral access</td>
+<td style="text-align:right">180 ns</td>
+<td style="text-align:right">660 ns</td>
+</tr>
+<tr>
+<td>last peripheral access</td>
+<td style="text-align:right">2350 ns</td>
+<td style="text-align:right">9520 ns</td>
+</tr>
+<tr>
+<td>access window</td>
+<td style="text-align:right">2170 ns</td>
+<td style="text-align:right">8860 ns</td>
+</tr>
+<tr>
+<td>plugin charge per access</td>
+<td style="text-align:right">0 ns</td>
+<td style="text-align:right">10 ns</td>
+</tr>
+<tr>
+<td>SystemC delay per access</td>
+<td style="text-align:right">10 ns</td>
+<td style="text-align:right">10 ns</td>
+</tr>
+<tr>
+<td>plugin vs model, total</td>
+<td style="text-align:right">-480 ns</td>
+<td style="text-align:right">0 ns (48/48 within 1 ns)</td>
+</tr>
+</tbody>
+</table>
+<p>Without instruction-level costs QEMU makes the guest <strong>4.02x faster</strong> and compresses the peripheral access window by <strong>4.08x</strong>, and it charges nothing for bus accesses. With the PicoRV32 description the guest takes 10.09 us instead of 2.51 us and the 10 ns per-access charge matches the model exactly. This is realistic, provenance-backed timing at QEMU speed, not universal cycle accuracy. Reproduce with <code>bash silkit/run_comparison.sh</code> (see <a href="#sil-kit-and-systemc-observe-only">SIL Kit and SystemC</a>).</p>
+<h2 id="contents">Contents</h2>
+<ol>
+<li><a href="#measured-effect-of-the-plugin">Measured effect of the plugin</a></li>
+<li><a href="#quick-start">Quick start</a></li>
+<li><a href="#using-the-plugin">Using the plugin</a></li>
+<li><a href="#the-timing-description-format">The timing description format</a></li>
+<li><a href="#adding-a-core">Adding a core</a></li>
+<li><a href="#sil-kit-and-systemc-observe-only">SIL Kit and SystemC (observe-only)</a></li>
+<li><a href="#the-datasheet2timing-agent">The datasheet2timing agent</a></li>
+<li><a href="#results">Results</a></li>
+<li><a href="#findings">Findings</a></li>
+<li><a href="#limitations">Limitations</a></li>
+<li><a href="#repository-layout">Repository layout</a></li>
+<li><a href="#versions-and-licences">Versions and licences</a></li>
+</ol>
+<h2 id="quick-start">Quick start</h2>
+<p>Tested on Ubuntu 24.04 (WSL2). No root is needed except for system packages:</p>
+<pre><code class="language-bash">sudo apt install -y build-essential ninja-build pkg-config libglib2.0-dev libpixman-1-dev \
+    libslirp-dev zlib1g-dev flex bison python3-venv python3-pip \
+    gcc-riscv64-unknown-elf gcc-arm-none-eabi verilator
+
+bash scripts/setup.sh        # fetches and builds Capstone, QEMU 11.1.4, PicoRV32, Ibex, the plugin,
+                             # the Verilator harnesses and the firmware (QEMU takes ~20 minutes)
+bash scripts/run_checks.sh   # runs every check described under &quot;Results&quot;
+</code></pre>
+<p><code>setup.sh</code> runs in stages (<code>bash scripts/setup.sh qemu</code>, <code>... plugin</code>, see its header) and skips what is already done. Everything is fetched into this directory or into <code>~/local</code> (Capstone). QEMU is linked against <code>~/local/lib/libcapstone.so</code>; the scripts export <code>LD_LIBRARY_PATH</code> accordingly, do the same when you start QEMU yourself.</p>
+<p>Why Capstone: QEMU's plugin API gets the disassembly text of Arm instructions only from Capstone (without it <code>qemu_plugin_insn_disas</code> returns an empty string for Thumb). RISC-V needs no Capstone for the plugin, but the same QEMU build is used for both.</p>
+<h2 id="using-the-plugin">Using the plugin</h2>
+<p>The plugin works with QEMU system emulation (<code>-plugin ...</code>). Compile a timing description (TOML) to the flat format the plugin reads, then pass it with <code>model=</code>:</p>
+<pre><code class="language-bash">python3 scripts/tmc.py models/picorv32.toml -o /tmp/picorv32.tm            # validate + compile
+
+export LD_LIBRARY_PATH=$HOME/local/lib
+# RISC-V (QEMU &quot;virt&quot;): firmware loaded at 0x80000000
+build-qemu/qemu-system-riscv32 -M virt -bios none -nographic -m 16M -cpu rv32 \
+    -kernel fw/bench.elf -monitor none -serial none \
+    -plugin plugin/libcyclemodel.so,model=/tmp/picorv32.tm,marker=0x800FFFF0 -d plugin -D /dev/stdout
+
+# Arm Cortex-M3 (QEMU &quot;mps2-an385&quot;), documented lower bound (bound=min) or upper bound (bound=max)
+python3 scripts/tmc.py models/extracted/cortex_m3.toml -o /tmp/cortex_m3.tm
+build-qemu/qemu-system-arm -M mps2-an385 -cpu cortex-m3 -nographic -kernel fw_m3/bench_m3.elf \
+    -monitor none -serial none -semihosting-config enable=on,target=native \
+    -plugin plugin/libcyclemodel.so,model=/tmp/cortex_m3.tm,marker=0x2000FFF0,bound=min -d plugin -D /dev/stdout
+</code></pre>
+<p>Convenience wrappers: <code>scripts/run_qemu.sh</code> (RISC-V) and <code>scripts/m3.sh &lt;elf&gt; bound=min|max</code> (Cortex-M3); both take the timing description from the environment variable <code>MODEL=&lt;description.toml&gt;</code> (RISC-V default: <code>models/picorv32.toml</code>, Cortex-M3: no default).</p>
+<h3 id="plugin-arguments">Plugin arguments</h3>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>model=&lt;file.tm&gt;</code></td>
+<td>compiled timing description (required)</td>
+</tr>
+<tr>
+<td><code>hz=&lt;N[k|m|g]&gt;</code></td>
+<td>core clock; overrides the description (default 100 MHz). Guest time = cycles / clock</td>
+</tr>
+<tr>
+<td><code>bound=min|mid|max</code></td>
+<td>value used for range parameters (default <code>min</code>); two runs give a documented lower and upper bound</td>
+</tr>
+<tr>
+<td><code>wait=&lt;base&gt;:&lt;size&gt;:&lt;fetch_ws&gt;:&lt;data_ws&gt;</code></td>
+<td>wait states per memory transfer in an address range (repeatable); fetch wait states are added to every instruction fetched from the range, data wait states to loads/stores</td>
+</tr>
+<tr>
+<td><code>marker=&lt;addr&gt;</code></td>
+<td>a 32-bit store to this address logs <code>MARK &lt;value&gt; &lt;cycles&gt;</code>; used to measure intervals in firmware. The value <code>0xFFFFFFFF</code> also stops the plugin from driving virtual time (needed before the firmware exits, see below)</td>
+</tr>
+<tr>
+<td><code>quantum=&lt;cycles&gt;</code></td>
+<td>cycles between virtual-clock updates (default 1000)</td>
+</tr>
+<tr>
+<td><code>timectl=on|off</code></td>
+<td>drive QEMU's virtual clock from the cycle count (default on)</td>
+</tr>
+<tr>
+<td><code>report=on</code></td>
+<td>at exit print executed instructions per rule (<code>RULE name n</code>) and the mnemonics that used the default cost (<code>UNMATCHED</code>)</td>
+</tr>
+<tr>
+<td><code>trace=on</code></td>
+<td>print the classification of every translated instruction to stderr (<code>TRANS pc text rule=... cost=...</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>At exit the plugin prints <code>CYCLES total=&lt;cycles&gt; insns=&lt;n&gt; time_ns=&lt;ns&gt;</code>.</p>
+<h3 id="notes-on-time-control">Notes on time control</h3>
+<ul>
+<li>The plugin sets guest-visible time with <code>qemu_plugin_update_ns()</code>. QEMU executes that <strong>asynchronously</strong> (it queues the update on the vCPU), so a device access in the middle of a translation block can still see a slightly stale clock. The plugin's own cycle counter is exact at every instruction; use it, not QEMU's clock, to timestamp bus transactions.</li>
+<li>With a slow simulated clock QEMU may fail to exit if the plugin keeps queuing updates while the VM shuts down. Write <code>0xFFFFFFFF</code> to the marker address before the final exit; the test firmware does this (<code>fw/crt0.S</code>, <code>fw_m3/startup.S</code>).</li>
+<li><code>-icount</code> is not needed and its combination with the plugin was not tested.</li>
+</ul>
+<h2 id="the-timing-description-format">The timing description format</h2>
+<p>A description is a TOML file; <code>scripts/tmc.py</code> validates it (unknown keys, missing sources, bad regexes or expressions) and compiles it. Every rule carries a <code>source</code>, and values that were inferred rather than stated are marked <code>assumed = true</code>.</p>
+<pre><code class="language-toml">core = &quot;example&quot;
+hz = &quot;100m&quot;
+default = 1                       # cost of instructions matched by no rule
+default_source = &quot;...&quot;            # why
+default_assumed = true
+
+[[param]]                         # a documented RANGE, not a formula
+name = &quot;P&quot;                        # usable by name in expressions
+min = 1
+max = 3
+source = &quot;'verbatim quotation from the datasheet' (page)&quot;
+
+[[rule]]                          # rules are tried in file order, the first match wins
+name = &quot;load&quot;
+mnemonic = &quot;^ldr(b|h)?(\\.w)?$&quot;   # regex on the first token of the disassembly
+text = &quot;\\bpc\\b&quot;                 # optional regex on the whole text (with mnemonic: both must match)
+match = [[0x7f, 0x03]]            # or: instruction-word mask/value pairs (encoding-based)
+cycles = &quot;2 + P&quot;                  # integer or expression
+n = &quot;reglist&quot;                     # operand n: &quot;reglist&quot; | &quot;last&quot; | &quot;imm:lsb:width&quot; | &quot;reg:lsb:width&quot;
+branch_taken_extra = &quot;P&quot;          # conditional branch: cycles = not taken; this is added when taken
+mem = true                        # load/store: data wait states apply, marker watched
+source = &quot;...&quot;                    # required
+assumed = false
+
+[[pair]]                          # neighbouring instructions that pipeline
+name = &quot;load_pipelining&quot;
+prev = [&quot;load&quot;]                   # rules of the first instruction
+next = [&quot;load&quot;, &quot;store_reg&quot;]      # rules of the following instruction
+discount = 1                      # cycles removed from the following instruction
+independent = true                # only if its address does not use the first one's destination register
+source = &quot;...&quot;
+</code></pre>
+<ul>
+<li><strong>Expressions:</strong> integers, <code>n</code>, parameter names, <code>+ - * / % &lt;&lt; &gt;&gt; &amp; | ^ == != &lt; &gt; &lt;= &gt;=</code>, parentheses; comparisons give 0 or 1. Example: <code>&quot;2 + 36 * (n != 0)&quot;</code> (Ibex division: 2 cycles if the divisor <code>n</code> is zero, otherwise 38).</li>
+<li><strong>Operand <code>n</code>:</strong> a field of the encoding (<code>imm:20:5</code>, <code>reg:20:5</code>; a register operand is read at run time), the last disassembly operand (<code>last</code>), or the number of registers in a <code>{...}</code> list (<code>reglist</code>).</li>
+<li><strong>Disassembly text</strong> comes from QEMU's disassembler: RISC-V prints pseudo-instructions (<code>mv</code>, <code>j</code>, <code>ret</code>, <code>bnez</code>), Capstone's Thumb output has none but uses <code>.w</code> suffixes (<code>ldr.w</code>, <code>mov.w</code>) and <code>s</code> for flag-setting forms. Use <code>trace=on</code> (<code>scripts/trace.sh</code>, <code>scripts/trace_m3.sh</code>) to see the exact text before writing regexes.</li>
+<li>Descriptions for the three cores: <code>models/picorv32.toml</code> (encodings), <code>models/picorv32_mn.toml</code> (the same costs by mnemonic), <code>models/ibex_small.toml</code>, <code>models/extracted/cortex_m3.toml</code>.</li>
+</ul>
+<h2 id="adding-a-core">Adding a core</h2>
+<ol>
+<li><strong>Get the documentation text.</strong> <code>venv/bin/python scripts/extract_pages.py manual.pdf &lt;first&gt; &lt;last&gt; datasheets/&lt;name&gt;.txt</code> (PDF page numbers, page markers are added). Select only the pages with timing information (instruction cycle tables, pipeline description, memory timing); the agent's context is limited.</li>
+<li><strong>Write the description</strong>, either by hand (see above) or with the agent (next section).</li>
+<li><strong>Look at what it covers:</strong> <code>MODEL=... bash scripts/trace_m3.sh</code> (or <code>scripts/trace.sh</code>) shows the rule and cost of every translated instruction; <code>report=on</code> lists executed instructions per rule and the mnemonics that fell through to the default.</li>
+<li><strong>Validate.</strong> If the core has RTL, run the same firmware on both and compare marker intervals (<code>scripts/validate.sh</code>, see <code>rtl/</code> and <code>ibex_sim/</code> for the two harnesses and <code>fw/</code> for the firmware conventions: marker store, exit store). If it has no RTL or hardware, execute the manual's worked examples (<code>verification/m3_trm_check.py</code> shows how: short sequences between markers, expected values quoted from the manual) and report the <code>bound=min</code>/<code>max</code> interval instead of a single number.</li>
+</ol>
+<h2 id="sil-kit-and-systemc-observe-only">SIL Kit and SystemC (observe-only)</h2>
+<p><code>silkit/</code> connects stock QEMU to a SystemC TLM-2.0 model through Vector SIL Kit. The QEMU plugin publishes one record per bus access (address, size, value, the plugin's cycle count and the cycles it charged for the access); a SystemC participant forwards the transaction to any TLM target and logs both timings. The end-of-run marker is returned to the plugin, which waits for it before shutting down, and <code>scripts/compare_silkit_timing.py</code> reports the difference.</p>
+<p>This is <strong>observe-only</strong>: QEMU does not wait for the SystemC delay, so the model cannot change guest timing yet. The interface is a plain TLM initiator socket, so any <code>b_transport</code> model can replace the demo memory.</p>
+<p>SIL Kit and SystemC are not distributed; install them yourself (SIL Kit from <a href="https://github.com/vectorgrp/sil-kit">https://github.com/vectorgrp/sil-kit</a>, SystemC from Accellera). Then:</p>
+<pre><code class="language-bash">export SILKIT_ROOT=/opt/SilKit        # contains include/ and lib/libsilkit.so
+SILKIT_ROOT=$SILKIT_ROOT bash scripts/build_plugin.sh
+cmake -S silkit -B silkit/build &amp;&amp; cmake --build silkit/build
+bash silkit/run_demo.sh
+</code></pre>
+<p>The demo maps a synthetic 64-byte window at <code>0x80100000</code>, charges one wait-state cycle per access (<code>wait=</code>) and gives the model 10 ns latency, so the two timings should agree. Plugin options are <code>silkit=&lt;name&gt;</code>, <code>silkit-uri=</code>, <code>silkit-topic=</code>, <code>silkit-log=</code> and <code>io=&lt;base&gt;:&lt;size&gt;</code> (repeatable); without <code>io=</code>, real MMIO accesses are forwarded. The run writes <code>silkit/run/systemc.jsonl</code> and <code>silkit/run/qemu.jsonl</code>; <code>scripts/compare_silkit_timing.py</code> joins them and reports the timing difference. <code>fw/silkit_demo.c</code> is the test firmware. See <code>silkit/README.md</code> for the wire format and the closed-loop direction. The measured flat-versus-datasheet effect is summarized at the <a href="#measured-effect-of-the-plugin">top of this file</a>; <code>bash silkit/run_comparison.sh</code> reproduces it.</p>
+<h2 id="the-datasheet2timing-agent">The datasheet2timing agent</h2>
+<p><code>agents.md</code> specifies the agent: role, the information it may use, the description format, tools, procedure, done criteria and how its output is verified. Any LLM agent with file and shell access can run it; give it <code>agents.md</code> and the task parameters. The prompt used in the experiment below was, in short: <em>&quot;You are the <code>datasheet2timing</code> agent; your specification is the section <code>datasheet2timing</code> of <code>agents.md</code>; datasheet text = <code>datasheets/DDI0337H_section_3_3.txt</code>; core name <code>cortex-m3</code>; write <code>models/extracted/cortex_m3.toml</code> and <code>models/extracted/cortex_m3_report.md</code>; obey the information barrier; reply with a summary of what you verified.&quot;</em></p>
+<p>The agent has two tools: <code>scripts/agent_check.sh &lt;model.toml&gt;</code> (schema, quotation check, coverage on two Cortex-M3 firmware images) and <code>scripts/trace_m3.sh</code>. It never sees <code>verification/</code>. To run it on another core, add equivalent firmware images and adapt the two scripts' firmware list.</p>
+<p>Verification of its output is separate from the agent (<code>agents.md</code>, <em>Verification</em>): <code>scripts/check_sources.py</code> (every quotation must occur in the datasheet text), <code>verification/compare_models.py</code> and <code>verification/aligned_compare.sh</code> (comparison with a held-out hand-written reference), <code>verification/run_trm_check.sh</code> (the manual's worked examples).</p>
+<h3 id="sources-page-references-instead-of-quotations">Sources: page references instead of quotations</h3>
+<p>The agent works with verbatim quotations in its <code>source</code> fields, because that is what makes its provenance checkable. Vendor manuals are copyrighted, so the descriptions <strong>shipped in this repository contain no quotations</strong>: <code>scripts/redact_sources.py model.toml datasheet.txt out.toml</code> replaces each quoted fragment by <code>[p.&lt;PDF page&gt; #&lt;hash&gt;]</code>, where the hash (first 12 hex digits of the SHA-256 of the normalised text) identifies the quoted words on that page. <code>scripts/check_sources.py</code> accepts both forms: it finds quotations in the datasheet text, and it recomputes the hashes of all word sequences on the cited page and checks that each reference is among them. Anyone who owns the manual can therefore verify the shipped description (<code>extract_pages.py</code>, then <code>check_sources.py models/extracted/cortex_m3.toml datasheets/DDI0337H_section_3_3.txt</code>: 120 references, 0 not found), without the repository reproducing the vendor's text. A hash only proves that some passage exists on that page; whether the agent interpreted it correctly is what the comparison against the reference is for. The agent's original, quoted output is kept locally as <code>*.verbatim.toml</code> / <code>*.verbatim.md</code> (not distributed); the hand-written reference and the report paraphrase the manual instead of quoting it.</p>
+<h2 id="results">Results</h2>
+<p>All numbers below come from <code>scripts/run_checks.sh</code> and the scripts it calls. <code>docs/validation.md</code> contains the full log with per-workload tables.</p>
+<p>Test firmware: 10 workloads (<code>fw/bench.c</code>: ALU, shifts, loads/stores, branches, multiply/divide, indirect calls, CRC32, insertion sort, recursive Fibonacci, 8x8 matrix product), measured between marker stores.</p>
+<h3 id="picorv32-rv32im-non-pipelined-timing-description-from-the-readmes-cycle-table-validated-against-verilator-rtl">PicoRV32 (RV32IM, non-pipelined): timing description from the README's cycle table, validated against Verilator RTL</h3>
+<p>Cycles per instruction from the PicoRV32 README (&quot;Cycles per Instruction Performance&quot;, zero-wait memory). Error = plugin versus RTL, per-workload interval; the RTL was <strong>not</strong> used to tune the table.</p>
+<table>
+<thead>
+<tr>
+<th>fetch / data wait states</th>
+<th style="text-align:right">total error</th>
+<th style="text-align:right">worst workload</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0 / 0</td>
+<td style="text-align:right">0.000 %</td>
+<td style="text-align:right">0.000 %</td>
+</tr>
+<tr>
+<td>0 / 1</td>
+<td style="text-align:right">0.000 %</td>
+<td style="text-align:right">0.000 %</td>
+</tr>
+<tr>
+<td>1 / 0</td>
+<td style="text-align:right">-0.55 %</td>
+<td style="text-align:right">5.36 %</td>
+</tr>
+<tr>
+<td>2 / 3</td>
+<td style="text-align:right">-0.90 %</td>
+<td style="text-align:right">9.31 %</td>
+</tr>
+<tr>
+<td>4 / 4</td>
+<td style="text-align:right">-2.23 %</td>
+<td style="text-align:right">11.23 %</td>
+</tr>
+</tbody>
+</table>
+<p>Exact when memory answers in one cycle and for data wait states. Instruction-fetch wait states are modelled as &quot;each fetch costs its wait states extra&quot;, which is wrong for this core (the manual only gives the zero-wait table); the errors have both signs.</p>
+<h3 id="ibex-small-configuration-2-stage-pipeline-description-from-the-pipeline-details-stall-table-validated-against-verilator-rtl">Ibex (&quot;small&quot; configuration, 2-stage pipeline): description from the &quot;Pipeline Details&quot; stall table, validated against Verilator RTL</h3>
+<table>
+<thead>
+<tr>
+<th>fetch / data wait states</th>
+<th style="text-align:right">total error</th>
+<th style="text-align:right">worst workload</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0 / 0</td>
+<td style="text-align:right">+0.17 %</td>
+<td style="text-align:right">2.34 % (muldiv)</td>
+</tr>
+<tr>
+<td>0 / 1</td>
+<td style="text-align:right">+0.16 %</td>
+<td style="text-align:right">2.34 % (muldiv)</td>
+</tr>
+<tr>
+<td>1 / 0</td>
+<td style="text-align:right">-2.52 %</td>
+<td style="text-align:right">10.97 %</td>
+</tr>
+<tr>
+<td>2 / 3</td>
+<td style="text-align:right">+1.28 %</td>
+<td style="text-align:right">20.77 %</td>
+</tr>
+<tr>
+<td>4 / 4</td>
+<td style="text-align:right">-5.15 %</td>
+<td style="text-align:right">15.88 %</td>
+</tr>
+</tbody>
+</table>
+<p>At zero wait states 9 of 10 workloads match exactly. The only miss is one cycle per division (the manual's &quot;37&quot; appears to be the total latency, not the stall count; the description keeps the documented value). Fetch wait states are again not modelled correctly; the result also depends on the harness memory protocol (one outstanding transfer), which the manual does not specify.</p>
+<h3 id="cortex-m3-arm-ddi-0337h-section-33-documented-cycle-bounds-no-rtl-or-hardware-reference">Cortex-M3 (Arm DDI 0337H, section 3.3): documented cycle bounds, no RTL or hardware reference</h3>
+<p>The manual gives ranges instead of formulas (pipeline refill <code>P</code> = 1 to 3, divide 2 to 12, long multiplies 3 to 5/4 to 7, IT folding), so the plugin reports a lower and an upper bound:</p>
+<table>
+<thead>
+<tr>
+<th>Workload</th>
+<th style="text-align:right">min cycles</th>
+<th style="text-align:right">max cycles</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>alu</td>
+<td style="text-align:right">2017</td>
+<td style="text-align:right">2419</td>
+</tr>
+<tr>
+<td>shift</td>
+<td style="text-align:right">784</td>
+<td style="text-align:right">916</td>
+</tr>
+<tr>
+<td>mem</td>
+<td style="text-align:right">3091</td>
+<td style="text-align:right">4117</td>
+</tr>
+<tr>
+<td>branch</td>
+<td style="text-align:right">2723</td>
+<td style="text-align:right">3927</td>
+</tr>
+<tr>
+<td>muldiv</td>
+<td style="text-align:right">765</td>
+<td style="text-align:right">1315</td>
+</tr>
+<tr>
+<td>call</td>
+<td style="text-align:right">1226</td>
+<td style="text-align:right">1830</td>
+</tr>
+<tr>
+<td>crc</td>
+<td style="text-align:right">6935</td>
+<td style="text-align:right">8987</td>
+</tr>
+<tr>
+<td>sort</td>
+<td style="text-align:right">5504</td>
+<td style="text-align:right">6776</td>
+</tr>
+<tr>
+<td>fib</td>
+<td style="text-align:right">4071</td>
+<td style="text-align:right">4613</td>
+</tr>
+<tr>
+<td>matmul</td>
+<td style="text-align:right">5613</td>
+<td style="text-align:right">6767</td>
+</tr>
+<tr>
+<td><strong>total</strong></td>
+<td style="text-align:right"><strong>32729</strong></td>
+<td style="text-align:right"><strong>41667</strong></td>
+</tr>
+</tbody>
+</table>
+<p>(Hand-written reference description <code>verification/reference/cortex_m3.toml</code>; the agent-extracted description gives 35275 / 43613, see below.) The interval is about 27 % wide in total and 72 % for the divide-heavy workload: this is the uncertainty the manual itself leaves.</p>
+<p>The manual's worked examples (<code>LDR R0,[R1]; LDR R1,[R2]</code> = 3 cycles, the three-load sequence = 4, an eight-element STM = 9, <code>PUSH</code>/<code>POP</code> = 1 + N, taken and not-taken branches, and so on; 21 tests) pass for <strong>both</strong> the hand-written reference and the agent-extracted description. This check is partly circular (the descriptions were written from the same pages); it tests the plugin mechanics (Thumb-2 classification, pairing, ranges, register-list counting, taken-branch detection) and the pairing rule against independent examples, not the manual against silicon.</p>
+<h3 id="the-datasheet2timing-agent-on-the-cortex-m3-manual">The datasheet2timing agent on the Cortex-M3 manual</h3>
+<p>One run, about 9 minutes, information barrier by instruction. Output: 49 rules, 7 range parameters, 1 pairing rule, a report with 12 contradictions found in the manual.</p>
+<table>
+<thead>
+<tr>
+<th>Check (independent of the agent)</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Schema</td>
+<td>valid</td>
+</tr>
+<tr>
+<td>Quotations occur in the manual text</td>
+<td>120 pieces from 58 sources, 0 missing (shipped version: 120 hashed page references, 0 not found)</td>
+</tr>
+<tr>
+<td>Manual's worked examples (21, both bounds)</td>
+<td>21 / 21</td>
+</tr>
+<tr>
+<td>Per-instruction cost vs the reference, aligned to the agent's reading of the STR contradiction</td>
+<td>287/287 equal (TRM-test image), 453/458 equal (benchmark image)</td>
+</tr>
+<tr>
+<td>Benchmark totals vs the aligned reference</td>
+<td>min 35275 vs 34161 (+3.3 %), max 43613 vs 43099 (+1.2 %)</td>
+</tr>
+</tbody>
+</table>
+<p>The remaining differences are interpretation points: the agent keeps base-update loads (<code>LDR Rx!,[...]</code>) out of pipelining as the manual says (the reference was less faithful); it charges <code>IT</code> 1 cycle and lists folding as not modelled (the reference models it as a range); and for <code>STR</code> with immediate offset (table: 2, prose: one cycle) it chose the table and flagged the contradiction. The agent's quotations were verbatim, one per table row; 11 sources of the hand-written reference were found by the same checker to combine several rows into one quotation.</p>
+<h3 id="time-control">Time control</h3>
+<p>At a simulated 100 kHz core clock the guest's <code>mtime</code> (QEMU <code>virt</code>) advanced 574 to 579 ms over 580 ms of plugin time (ratio 0.990 to 0.998), bounded by the update quantum. <code>scripts/exit_check.sh</code> checks that QEMU exits cleanly at 100 MHz, 1 MHz and 100 kHz.</p>
+<h2 id="findings">Findings</h2>
+<p><strong>About the plugin mechanism (QEMU)</strong></p>
+<ul>
+<li><code>qemu_plugin_update_ns()</code> is asynchronous (see <em>Notes on time control</em>); timestamp bus transactions with the plugin's cycle counter.</li>
+<li>Arm disassembly in the plugin API requires Capstone.</li>
+<li>Plugin time control works without <code>-icount</code>.</li>
+</ul>
+<p><strong>About the documentation of the three cores</strong></p>
+<ul>
+<li>PicoRV32: the cycle table assumes one-cycle memory and says nothing about how fetch wait states combine with execution.</li>
+<li>Ibex: &quot;Division: stall 1 or 37&quot; leads to 38 cycles by the manual's own definition of a stall; the RTL takes 37. Memory-protocol assumptions for wait states are not stated.</li>
+<li>Cortex-M3 (12 points in <code>models/extracted/cortex_m3_report.md</code>), among them: the prose gives a three-register <code>LDM</code> as 2+1+1 but states 5 cycles (Table 3-1 says 1 + N = 4); <code>STR</code> is 2 cycles in the table but one cycle in the prose; <code>LDR PC</code> and <code>TBB</code> cost <code>2 + P</code> in the table but the text gives minimums of five and six cycles; <code>Pd</code> is used but never defined; the TEQ row has no cycle count; <code>N</code> is undefined for LDRD/STRD; B and W have only a minimum.</li>
+</ul>
+<p><strong>About the method</strong></p>
+<ul>
+<li>Datasheet-derived timing is exact only where the document is complete (PicoRV32 zero-wait memory, Ibex stall table). Where it is silent (fetch wait states) the error is up to 11 % (PicoRV32) and 21 % (Ibex).</li>
+<li>Cross-checking two forms of the same description (encodings versus mnemonics) found a plugin bug that unit expectations missed. A quotation checker found non-verbatim quotations in a hand-written description.</li>
+</ul>
+<h2 id="limitations">Limitations</h2>
+<ul>
+<li><strong>No timing reference for Cortex-M3:</strong> no hardware and no licensed Arm cycle model were available, so only documented bounds and the manual's worked examples are reported.</li>
+<li><strong>Wait states:</strong> fetch wait states are modelled as a per-instruction charge (wrong for the two RISC-V cores, see Results); caches, flash accelerators, store buffers, bus contention, DMA, interrupt entry/exit, unaligned-access penalties and the 16-bit instruction fetch of Thumb are not modelled.</li>
+<li><strong>Single hart.</strong> The plugin keeps global state for one core.</li>
+<li><strong>One agent run</strong> on one document; the barrier is by instruction; the checks compare the agent with the author's reading of the same manual.</li>
+<li><strong>Plugin speed</strong> was not measured. Every instruction gets inline counter updates; instructions with run-time costs (taken branches, register-dependent costs, loads/stores) use callbacks.</li>
+<li><strong>The SIL Kit/SystemC link is observe-only.</strong> The plugin publishes transactions but does not wait for the model's delay, so guest timing is not coupled to SystemC yet; blocking per access, interrupts and closed-loop delay feedback are not implemented. Design notes are in <code>docs/research_options.md</code>.</li>
+<li><code>scripts/setup.sh</code> is the consolidation of the steps used in this project (see <em>Versions</em>).</li>
+</ul>
+<h2 id="repository-layout">Repository layout</h2>
+<pre><code>README.md             this file
+LICENSE.md, LICENSES/, NOTICE   licensing (per file: GPL-2.0-or-later for the plugin, Apache-2.0 otherwise)
+agents.md             the datasheet2timing agent
+plugin/               cyclemodel.c: the QEMU plugin; silkit_bridge.*: the SIL Kit part (GPL-2.0-or-later)
+silkit/               SystemC participant (TLM initiator), demo model, CMake, run_demo.sh, run_comparison.sh
+models/               timing descriptions: picorv32.toml, picorv32_mn.toml, ibex_small.toml, flat.toml (baseline)
+models/extracted/     description and report written by the agent for the Cortex-M3
+fw/                   RISC-V test firmware (bench.c workloads, silkit_demo.c, startup, linker script)
+fw_m3/                Cortex-M3 test firmware (startup, TRM worked examples, benchmark build)
+rtl/                  Verilator harness for PicoRV32
+ibex_sim/             Verilator harness for Ibex (wrapper, memory model, source generation)
+scripts/              setup, checks, validation, tools (see below)
+verification/         held-out checks for the agent: reference description, worked-example check, comparison
+datasheets/           datasheet text for the agent (not shipped, see datasheets/README.md)
+docs/validation.md    detailed validation log
+docs/research_options.md   alternatives to QEMU timing and the SIL Kit design notes
+</code></pre>
+<p>Main scripts: <code>setup.sh</code> (fetch/build), <code>run_checks.sh</code> (all checks), <code>tmc.py</code> (validate/compile a description), <code>validate.sh</code> / <code>sweep.sh</code> (plugin versus RTL, <code>CORE=picorv32|ibex</code>), <code>equiv.sh</code> (encoding versus mnemonic description), <code>exit_check.sh</code> (time control), <code>m3.sh</code> / <code>m3_bench.py</code> (Cortex-M3 runs and bounds), <code>trace.sh</code> / <code>trace_m3.sh</code> / <code>coverage.sh</code> (classification and coverage), <code>check_sources.py</code> / <code>redact_sources.py</code> / <code>agent_check.sh</code> (agent tools and source references), <code>extract_pages.py</code> (datasheet pages to text), <code>compare_silkit_timing.py</code> (plugin versus SystemC timing), <code>summarize_silkit_run.py</code> (flat versus datasheet run).</p>
+<h2 id="versions-and-licences">Versions and licences</h2>
+<p>Pinned by <code>scripts/setup.sh</code>: QEMU 11.1.4, Capstone 5.0.3, PicoRV32 at <code>ef203c2</code>, Ibex at <code>741f02a</code>, FuseSoC 2.4.3. Used from the system: Verilator 5.020, <code>riscv64-unknown-elf-gcc</code> 13.2.0, <code>arm-none-eabi-gcc</code> 13.2.1, Python 3.12. The SIL Kit comparison was measured with SIL Kit 5.0.8, SystemC 3.0.3 and xPack <code>riscv-none-elf-gcc</code> 15.2.0; these are supplied by the user (see <code>silkit/README.md</code>).</p>
+<p>This repository is licensed per file (see <a href="LICENSE.md"><code>LICENSE.md</code></a>, <a href="LICENSES/"><code>LICENSES/</code></a> and <a href="NOTICE"><code>NOTICE</code></a>):</p>
+<ul>
+<li><code>plugin/cyclemodel.c</code>, <code>plugin/silkit_bridge.{h,cpp}</code>: <strong>GPL-2.0-or-later</strong> (built against QEMU's GPL plugin API and follows QEMU's <code>ips.c</code> plugin);</li>
+<li><code>ibex_sim/ibex_wrap.sv</code>: <strong>Apache-2.0</strong>, copyright lowRISC contributors (adapted from the Ibex project);</li>
+<li>everything else: <strong>Apache-2.0</strong>.</li>
+</ul>
+<p>QEMU, Capstone, PicoRV32, Ibex, FuseSoC, SIL Kit and SystemC are fetched or installed separately, not distributed, and keep their own licenses. The Arm Cortex-M3 Technical Reference Manual (DDI0337H) is Arm's copyright and is not included; the agent works on text extracted from your own copy, and the shipped descriptions cite it only by page and hashed reference.</p>
+
+</main>
+</body>
+</html>
