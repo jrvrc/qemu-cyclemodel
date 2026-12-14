@@ -1,5 +1,7 @@
 # Cycle-cost timing for QEMU: a datasheet-driven plugin for microcontroller models
 
+Project page: <https://github.com/jrvrc/qemu-cyclemodel>
+
 QEMU executes firmware quickly but does not model how long instructions take: its `-icount` mode charges every instruction the same time. This repository contains
 
 - a **QEMU plugin** (`plugin/cyclemodel.c`) that charges every executed instruction a number of clock cycles taken from a **timing description** file and advances QEMU's virtual clock accordingly;
